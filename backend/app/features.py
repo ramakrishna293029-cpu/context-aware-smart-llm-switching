@@ -5,6 +5,8 @@ mapping user prompts and conversation history into 16-dimensional normalized
 contextual vectors for multi-armed bandit exploration and exploitation.
 """
 
+from collections import OrderedDict
+import threading
 from typing import Any, List, Optional
 import numpy as np
 from sklearn.decomposition import TruncatedSVD
@@ -103,6 +105,11 @@ class ContextFeatureExtractor:
         # Precompute guaranteed unit-norm fallback vector for empty or zero inputs
         self._fallback_vector: np.ndarray = np.ones(16, dtype=np.float64) / np.sqrt(16.0)
 
+        # LRU feature vector cache for sub-microsecond repeated query inference
+        self._vector_cache: "OrderedDict[str, np.ndarray]" = OrderedDict()
+        self._cache_lock: threading.Lock = threading.Lock()
+        self._max_cache_size: int = 1024
+
     @property
     def fallback_vector(self) -> np.ndarray:
         """Returns the uniform unit vector fallback."""
@@ -155,6 +162,13 @@ class ContextFeatureExtractor:
 
         combined_text = " ".join(text_segments)
 
+        # Fast path: Return cached normalized feature vector under lock
+        with self._cache_lock:
+            cached = self._vector_cache.get(combined_text)
+            if cached is not None:
+                self._vector_cache.move_to_end(combined_text)
+                return cached.copy()
+
         # TF-IDF sparse transform
         tfidf_vec = self._vectorizer.transform([combined_text])
 
@@ -174,7 +188,15 @@ class ContextFeatureExtractor:
 
         # Guaranteed unit norm
         unit_vector = feat_16d / norm
-        return unit_vector
+
+        # Cache extracted vector
+        with self._cache_lock:
+            self._vector_cache[combined_text] = unit_vector
+            self._vector_cache.move_to_end(combined_text)
+            while len(self._vector_cache) > self._max_cache_size:
+                self._vector_cache.popitem(last=False)
+
+        return unit_vector.copy()
 
 
 # Singleton instance for high-throughput zero-initialization inference

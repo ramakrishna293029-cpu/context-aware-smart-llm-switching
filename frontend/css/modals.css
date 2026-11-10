@@ -156,7 +156,7 @@ body:has(.modal:not(.hidden)) {
 .modal-title-group h3 .icon-sym {
   width: 17px;
   height: 17px;
-  color: var(--signal-indigo, #6366F1);
+  color: #FFFFFF;
   flex-shrink: 0;
 }
 
@@ -408,7 +408,7 @@ body:has(.modal:not(.hidden)) {
 .input-password-wrap:focus-within {
   border-color: var(--border-focus, rgba(255, 255, 255, 0.32));
   background: rgba(255, 255, 255, 0.07);
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.22);
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.15);
   outline: none;
 }
 
@@ -428,9 +428,9 @@ body:has(.modal:not(.hidden)) {
 
 [data-theme="light"] .form-group input:focus,
 [data-theme="light"] .input-password-wrap:focus-within {
-  border-color: #6366F1;
-  background: #FFFFFF;
-  box-shadow: 0 0 0 3px rgba(99, 102, 241, 0.15);
+  border-color: rgba(255, 255, 255, 0.4);
+  background: #141418;
+  box-shadow: 0 0 0 3px rgba(255, 255, 255, 0.08);
 }
 
 [data-theme="light"] .form-group input[readonly] {
@@ -568,7 +568,7 @@ body:has(.modal:not(.hidden)) {
 .btn-test-conn .icon-sym {
   width: 14px;
   height: 14px;
-  color: var(--signal-indigo, #6366F1);
+  color: #D4D4D8;
 }
 
 .btn-test-conn:hover {
@@ -582,14 +582,14 @@ body:has(.modal:not(.hidden)) {
 }
 
 [data-theme="light"] .btn-test-conn {
-  background: rgba(0, 0, 0, 0.04);
-  border-color: rgba(0, 0, 0, 0.12);
-  color: #1D1D1F;
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.12);
+  color: #FFFFFF;
 }
 
 [data-theme="light"] .btn-test-conn:hover {
-  background: rgba(0, 0, 0, 0.08);
-  border-color: rgba(0, 0, 0, 0.20);
+  background: rgba(255, 255, 255, 0.08);
+  border-color: rgba(255, 255, 255, 0.20);
 }
 
 .status-test-badge {
@@ -603,7 +603,7 @@ body:has(.modal:not(.hidden)) {
 }
 
 .status-test-badge.testing {
-  color: var(--signal-amber, #FF9F0A);
+  color: #D4D4D8;
   font-weight: 500;
 }
 
@@ -612,7 +612,7 @@ body:has(.modal:not(.hidden)) {
   display: inline-block;
   width: 8px;
   height: 8px;
-  border: 1.5px solid var(--signal-amber, #FF9F0A);
+  border: 1.5px solid #D4D4D8;
   border-top-color: transparent;
   border-radius: 50%;
   animation: badgeSpin 0.7s linear infinite;
@@ -623,12 +623,12 @@ body:has(.modal:not(.hidden)) {
 }
 
 .status-test-badge.success {
-  color: var(--signal-emerald, #30D158);
+  color: #FFFFFF;
   font-weight: 600;
 }
 
 .status-test-badge.error {
-  color: var(--signal-red, #FF453A);
+  color: #A1A1AA;
   font-weight: 600;
 }
 
@@ -643,8 +643,8 @@ body:has(.modal:not(.hidden)) {
   display: flex;
   gap: 12px;
   padding: 12px 16px;
-  background: var(--signal-indigo-bg, rgba(99, 102, 241, 0.08));
-  border: 1px solid var(--signal-indigo-border, rgba(99, 102, 241, 0.22));
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.12);
   border-radius: var(--radius-md, 12px);
   font-size: var(--font-size-subhead, 12px);
   color: var(--text-secondary, rgba(235, 235, 245, 0.70));
@@ -654,7 +654,7 @@ body:has(.modal:not(.hidden)) {
 }
 
 .settings-security-box .lock-icon {
-  color: var(--signal-indigo, #6366F1);
+  color: #A1A1AA;
   display: flex;
   flex-shrink: 0;
   margin-top: 2px;
@@ -671,27 +671,27 @@ body:has(.modal:not(.hidden)) {
 }
 
 .settings-security-box code {
-  background: rgba(99, 102, 241, 0.16);
+  background: rgba(255, 255, 255, 0.08);
   padding: 1px 6px;
   border-radius: var(--radius-xs, 4px);
   font-family: var(--font-mono, monospace);
   font-size: 11px;
-  color: var(--signal-indigo-text, #A5B4FC);
+  color: #E5E5EA;
 }
 
 [data-theme="light"] .settings-security-box {
-  background: rgba(79, 70, 229, 0.06);
-  border-color: rgba(79, 70, 229, 0.18);
-  color: #4338CA;
+  background: rgba(0, 0, 0, 0.04);
+  border-color: rgba(0, 0, 0, 0.12);
+  color: #52525B;
 }
 
 [data-theme="light"] .settings-security-box strong {
-  color: #312E81;
+  color: #18181B;
 }
 
 [data-theme="light"] .settings-security-box code {
-  background: rgba(79, 70, 229, 0.10);
-  color: #4338CA;
+  background: rgba(0, 0, 0, 0.06);
+  color: #27272A;
 }
 
 /* --------------------------------------------------------------------------
@@ -722,7 +722,7 @@ body:has(.modal:not(.hidden)) {
 .btn-text.danger {
   font-size: var(--font-size-callout, 13px);
   font-weight: 500;
-  color: var(--signal-red, #FF453A);
+  color: #A1A1AA;
   cursor: pointer;
   padding: 6px 10px;
   border-radius: var(--radius-xs, 5px);
@@ -732,7 +732,9 @@ body:has(.modal:not(.hidden)) {
 }
 
 .btn-text.danger:hover {
-  background: var(--signal-red-bg, rgba(255, 69, 58, 0.12));
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+}
 }
 
 .btn-text.danger:active {
@@ -832,11 +834,11 @@ body:has(.modal:not(.hidden)) {
 }
 
 .drawer-cell-val.text-green {
-  color: var(--signal-emerald, #30D158);
+  color: #E4E4E7;
 }
 
 .drawer-cell-val.text-blue {
-  color: var(--signal-indigo, #6366F1);
+  color: #D4D4D8;
 }
 
 /* Section Block in Inspector */
@@ -874,8 +876,8 @@ body:has(.modal:not(.hidden)) {
 }
 
 .selected-arm-row {
-  background: rgba(48, 209, 88, 0.07) !important;
-  border-left: 2px solid var(--signal-emerald, #30D158);
+  background: rgba(255, 255, 255, 0.08) !important;
+  border-left: 2px solid #E4E4E7;
 }
 
 .arm-status-badge {
@@ -888,9 +890,9 @@ body:has(.modal:not(.hidden)) {
 }
 
 .arm-status-badge.selected {
-  background: rgba(48, 209, 88, 0.16);
-  border: 1px solid rgba(48, 209, 88, 0.35);
-  color: var(--signal-emerald, #30D158);
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  color: #FFFFFF;
 }
 
 .arm-status-badge.candidate {
@@ -949,7 +951,7 @@ body:has(.modal:not(.hidden)) {
   font-size: 11px;
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  color: var(--signal-indigo, #818CF8);
+  color: #D4D4D8;
 }
 
 .feature-dim-track {
@@ -962,7 +964,7 @@ body:has(.modal:not(.hidden)) {
 .feature-dim-bar {
   height: 100%;
   border-radius: var(--radius-full, 9999px);
-  background: linear-gradient(90deg, #6366F1, #38BDF8);
+  background: #E4E4E7;
   transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
 }
 
@@ -1087,19 +1089,19 @@ body:has(.modal:not(.hidden)) {
 }
 
 .toast.success {
-  border-left: 3px solid var(--signal-emerald, #30D158);
+  border-left: 3px solid #E4E4E7;
 }
 
 .toast.error {
-  border-left: 3px solid var(--signal-red, #FF453A);
+  border-left: 3px solid #71717A;
 }
 
 .toast.warning {
-  border-left: 3px solid var(--signal-amber, #FF9F0A);
+  border-left: 3px solid #A1A1AA;
 }
 
 .toast.info {
-  border-left: 3px solid var(--signal-indigo, #6366F1);
+  border-left: 3px solid #D4D4D8;
 }
 
 [data-theme="light"] .toast {

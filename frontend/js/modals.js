@@ -468,9 +468,9 @@ function renderLinUCBScoreboard(candidates, selectedModel) {
             <strong style="font-size:12px;">${safeEscape(c.name || c.model_id)}</strong>
           </div>
         </td>
-        <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-weight:700;color:${isSelected ? 'var(--signal-emerald, #30D158)' : 'var(--text-primary)'};">${ucbTotal}</span></td>
-        <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-size:11.5px;color:#38BDF8;">${expectedR}</span></td>
-        <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-size:11.5px;color:#FBBF24;">+${exploration}</span></td>
+        <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-weight:700;color:${isSelected ? '#FFFFFF' : 'var(--text-primary)'};">${ucbTotal}</span></td>
+        <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-size:11.5px;color:#E4E4E7;">${expectedR}</span></td>
+        <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-size:11.5px;color:#A1A1AA;">+${exploration}</span></td>
         <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-size:11.5px;">${costUsd}</span></td>
         <td><span style="font-family:var(--font-mono, monospace);font-variant-numeric:tabular-nums;font-size:11.5px;">${latMs}</span></td>
         <td>
@@ -597,19 +597,19 @@ async function openInspectorModal(requestId) {
     const featuresHtml = render16DFeatureGrid(features16d);
 
     const rawTierVal = String(data.target_tier ?? data.tier ?? "");
-    let tierColorStyle = 'style="color: var(--tier-2-text, #22D3EE);"';
+    let tierColorStyle = 'style="color: #FFFFFF;"';
     if (rawTierVal.includes("1")) {
-      tierColorStyle = 'style="color: var(--tier-1-text, #34D399);"';
+      tierColorStyle = 'style="color: #FFFFFF;"';
     } else if (rawTierVal.includes("2")) {
-      tierColorStyle = 'style="color: var(--tier-2-text, #22D3EE);"';
+      tierColorStyle = 'style="color: #FFFFFF;"';
     } else if (rawTierVal.includes("3")) {
-      tierColorStyle = 'style="color: var(--tier-3-text, #60A5FA);"';
+      tierColorStyle = 'style="color: #FFFFFF;"';
     } else if (rawTierVal.includes("4")) {
-      tierColorStyle = 'style="color: var(--tier-4-text, #C084FC);"';
+      tierColorStyle = 'style="color: #FFFFFF;"';
     } else if (rawTierVal.includes("5")) {
-      tierColorStyle = 'style="color: var(--tier-5-text, #FBBF24);"';
+      tierColorStyle = 'style="color: #FFFFFF;"';
     } else if (rawTierVal.includes("6")) {
-      tierColorStyle = 'style="color: var(--tier-6-text, #FB7185);"';
+      tierColorStyle = 'style="color: #FFFFFF;"';
     }
 
     body.innerHTML = `

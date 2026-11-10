@@ -1,0 +1,792 @@
+=== PAGE 1 ===
+Context-Aware Smart LLM Switching for 
+Cost and Performance Optimization
+Nevin Tony
+2411021061276
+Dept of IT
+Alliance School of Advanced Computing
+Alliance University, Bengaluru, India
+Tekumudi Rama Krishna
+2411021061402
+Dept of IT
+Alliance School of Advanced Computing
+Alliance University, Bengaluru, India
+Shaik. Muheeb Ahamad Basha
+2411021061091
+Dept of IT
+Alliance School of Advanced Computing
+Alliance University, Bengaluru, India
+Gaali Vamsi Krishna
+2411021061062
+Dept of IT
+Alliance School of Advanced Computing
+Alliance University, Bengaluru, India
+Abstract: Applications built on large language models 
+(LLMs) usually send every request to one fixed model, 
+so routine requests pay for capacity they do not need  
+while demanding ones may be answered by a model  
+that is too weak. This paper describes an implemented 
+router that chooses one of six LLM tiers, served by  
+Google Gemini and Groq, separately for each request. 
+A request and its recent conversation are turned into  
+a 16-dimensional context vector with TF-IDF and  
+truncated SVD. A rule-based eligibility filter removes 
+tiers that are unhealthy, too small for the input or  
+over budget, and a disjoint LinUCB contextual bandit 
+selects among the rest. After each call, a reward built  
+from heuristic response quality, cost, latency and  
+success updates only the tier that served the request.  
+The  router  is  supported  by  an  exact-match  
+completion cache, a local fastpath for trivial requests, 
+a circuit breaker with ordered fallback, SQLite  
+telemetry with persistent bandit state, and a web  
+dashboard.  The  implementation  passed  305  
+automated tests (3 skipped). In a preliminary ten-
+query  live  comparison  against  an  always-Tier-6 
+baseline, the router had a similar median latency  
+(858.4 ms against 901.6 ms), one fewer failed request  
+out of ten, and a higher total cost; both systems failed  
+often because of provider limits. The sample is far too 
+small to establish cost savings or quality gains, and  
+larger controlled experiments are needed.
+Index  Terms:  LLM  routing,  contextual  bandit,  
+LinUCB,  model  selection,  cost-aware  inference,  
+completion caching
+I. INTRODUCTION
+Large language models (LLMs) have moved  
+from  research  demonstrations  into  everyday  
+software. Chat assistants, coding tools, document  
+analysis and customer-support systems now call an  
+LLM service on almost every user action. The  
+services on offer are no longer interchangeable.  
+Providers publish families of models that differ by  
+an order of magnitude or more in price, response  
+time and capability, and hosted endpoints add rate  
+limits  and  occasional  outages  of  their  own.  
+Deciding which model answers which request has  
+become  an  engineering  decision  with  direct  
+consequences for cost, speed and reliability.
+Most applications still settle that decision once,  
+at design time, by wiring every request to a single  
+model.  The  choice  is  a  compromise  in  both 
+directions. A greeting or a one-step arithmetic  
+question gains nothing from a large model, yet it  
+pays the same price and waits in the same queue. A 
+multi-step coding or reasoning task, on the other  
+hand, may be answered poorly by the small model  
+that would have been perfectly adequate for the  
+greeting. A single model is also a single point of  
+failure: when its provider throttles requests, every  
+user notices. These observations motivate per-
+request model selection, and earlier work has  
+shown that cascading or routing queries across  
+models can reduce cost with limited loss of quality  
+[1]–[3].
+This paper reports an implemented router rather 
+than a proposal. Given a request and its recent  
+conversation, the system picks one of six model  
+tiers served by Google Gemini and Groq. The  
+choice is made by a disjoint LinUCB contextual  
+bandit [4], which treats each tier as an arm, scores it 
+from a 16-dimensional context vector, and keeps  
+learning  from  the  cost,  latency,  success  and  
+heuristic quality of every response it receives. Hard 
+limits such as provider health, context window and  
+spending caps are enforced by a separate eligibility  
+filter before any scoring, so the learner is never  
+asked to weigh a budget violation against a reward.  
+An earlier version of our design asked a second  
+LLM to classify every query and ranked the models 
+with weighted multi-criteria analysis. It added a  
+model call to each request and could not improve  
+from outcomes, which is why it was replaced.
+The objectives were to select a suitable model  
+for each request without an extra LLM call, to learn 
+online from observed outcomes, to keep the service 
+usable when a provider fails, and to make routing  
+1
+
+=== PAGE 2 ===
+decisions and costs visible to the operator. The  
+contributions are as follows.
+1) A working six-tier routing architecture that  
+combines TF-IDF and SVD context features,  
+hard eligibility filtering and a disjoint LinUCB  
+learner.
+2) A reward that combines heuristic quality, cost,  
+latency and reliability, with per-arm online  
+updates.
+3) Supporting  mechanisms:  an  exact-match  
+completion cache keyed by context, a local  
+fastpath, ordered fallback with a circuit breaker 
+that does not penalise skipped candidates, and  
+persistent bandit state and telemetry in SQLite.
+4) A web dashboard and a test suite of 305  
+passing tests.
+5) A preliminary and openly limited ten-query  
+evaluation against an always-Tier-6 baseline.
+We do not claim to have introduced LinUCB,  
+TF-IDF  or  SVD.  The  contribution  lies  in  
+combining them into a complete, tested routing  
+system, and in reporting plainly what a small first  
+evaluation does and does not show. Section II  
+reviews related work, Sections III to VI describe  
+the  problem,  design  and  implementation,  and 
+Sections VII to X cover the evaluation, limitations  
+and future work.
+II. RELATED WORK
+A. Cascades and supervised routers
+FrugalGPT [1] described three ways to lower  
+the  cost  of  using  LLMs:  adapting  prompts,  
+approximating an expensive model with a cheaper  
+one, and cascading models from small to large until 
+a learned scorer accepts an answer. The cascade  
+works with black-box APIs, but a hard query passes 
+through several paid calls before it reaches a good  
+model. Hybrid LLM [2] avoids repeated calls by  
+training a router that predicts whether a small  
+model's answer will be good enough, so only one of 
+two models is invoked. It is limited to that pair and  
+relies on synthetic quality labels. RouteLLM [3]  
+trains routers on human preference data to choose  
+between a strong and a weak model, and reports  
+routers that keep working when the model pair  
+changes. Like Hybrid LLM, it is a binary, offline  
+formulation, and latency and provider failures play  
+no  part  in  its  signal.  RouterBench  [5]  is  an 
+evaluation resource rather than a method. It stores  
+the outputs of many models on many prompts so  
+that routers can be compared without new calls, and 
+it expresses the balance between quality and cost  
+through a willingness-to-pay parameter. Because it  
+replays logged outputs, it does not capture live  
+latency or failures.
+B. Bandit-based selection
+Bandit  formulations  learn  from  feedback  
+instead  of  requiring  labelled  routing  data.  
+MetaLLM [6] wraps several LLMs behind one  
+interface and uses a multi-armed bandit to choose  
+among them without calling a model to decide,  
+although  its  experiments  concentrate  on  
+classification tasks. Dai et al. [8] treat online  
+selection  under  different  reward  models  as  a 
+combinatorial bandit that picks sets of models,  
+which suits ensembles but not a router that must  
+name exactly one model per request. MixLLM [7]  
+is the closest contextual-bandit router to ours. It  
+enriches query embeddings, predicts quality and  
+cost  with  lightweight  models,  adds  a  latency 
+penalty,  keeps  learning  from  feedback,  and  
+tolerates models being added or removed. It treats  
+queries  independently  and  does  not  use  
+conversation history. PILOT [9] extends LinUCB  
+with a prior learned from preference data and pairs  
+it with an online cost policy that keeps total  
+spending inside a budget; provider health is not its  
+main concern. Poon et al. [10] give a LinUCB-
+based algorithm with a regret guarantee for multi-
+step interaction, where each prompt depends on  
+earlier outputs, together with budget-aware and  
+position-aware extensions, but they do not describe  
+an execution layer for failures. The algorithmic  
+base of these methods is the linear contextual  
+bandit of Li et al. [4], whose confidence-bound  
+analysis is related to the linear-bandit results of  
+Abbasi-Yadkori et al. [11].
+C. Positioning of this work
+Our system belongs to the contextual-bandit  
+line of work and differs mainly in what surrounds  
+the learner. The context vector is built from the  
+query together with recent conversation history,  
+and the same history enters the cache key. Budgets  
+and provider health are hard eligibility constraints  
+and not reward terms, while reliability enters the  
+reward as a separate success term. A distinct  
+execution layer handles failures and records them  
+without penalising candidates that were merely  
+skipped, and the policy state and telemetry persist  
+across restarts. Unlike the supervised routers, the  
+system needs no labelled preference data to start,  
+although, as Section V-C explains, it is seeded with 
+a few hand-written priors. We do not compare  
+against the systems above experimentally.
+III. PROBLEM FORMULATION
+A. Setting
+Let M be the set of six model tiers, which play  
+the role of arms. At step t the system receives a  
+query qt, the recent conversation history ht and a  
+2
+
+=== PAGE 3 ===
+routing strategy (balanced, lowest cost, fastest or  
+highest quality). The text  st built from them is  
+mapped to a context vector xt  ∈ ℝ d with d = 16  
+(Section V-A). A subset Et  ⊆ M of tiers satisfies  
+the hard constraints at time  t. The router must  
+choose at  ∈ Et. The chosen model answers, and the 
+system observes the cost ct, the latency lt, a success 
+flag St  {0, 1} and a heuristic quality score ∈ Qt ∈ 
+[0, 1]. These are combined into a scalar reward rt ∈ 
+[−1, 1] (Section V-D).
+B. Objective
+Under the linear model assumed by LinUCB,  
+the expected reward of arm a in context x is
+(1)
+where θa
+* is an unknown parameter vector for arm  
+a. The aim is to maximise the cumulative reward  
+over a horizon T, or equivalently to minimise the  
+regret
+(2)
+We use this formulation to explain the algorithm.  
+We do not estimate regret in our experiments, and  
+the assumption that reward is linear in the context  
+has not been verified for real LLM behaviour.
+C. Design requirements
+Four requirements shaped the design. First, no  
+extra model call may be spent on the decision itself. 
+Second, constraints that must never be violated,  
+such as an open circuit, an exhausted budget or an  
+input that does not fit a context window, are filtered 
+out and not traded against reward. Third, failures  
+must be visible in the learning signal without being  
+confused  with  candidates  that  were  never  
+attempted. Fourth, the learned state must survive a  
+restart so that experience is not lost.
+IV. PROPOSED SYSTEM ARCHITECTURE
+A. Overview
+Fig. 1 shows the architecture. A single-page  
+dashboard talks to a FastAPI backend over REST  
+and Server-Sent Events. The backend runs the  
+request  pipeline  (context  handling,  cache  and 
+fastpath,  feature  extraction,  eligibility  filtering, 
+LinUCB selection, execution with fallback, reward  
+computation and update) and calls the Gemini and  
+Groq APIs through provider adapters. Telemetry  
+and the bandit state are stored in SQLite.
+Fig. 1. Architecture of the context-aware LLM router.
+B. Six-tier model registry
+Table 1 lists the tiers. Each tier is configured  
+with a provider, an endpoint model identifier, input  
+and output prices per million tokens, an expected  
+latency and a context window. Tier 6 also names a  
+fallback  endpoint  (gemini-3.5-flash).  The  tiers  
+range from lightweight and fast (T1, T2) through a  
+balanced model (T3) to a coding specialist (T4), an  
+advanced  reasoning  model  (T5)  and  a  high-
+capability tier (T6). The identifiers, prices and  
+context windows are the values configured in the  
+project. They were not independently checked  
+against current provider documentation and will  
+drift  as  providers  change  their  offerings.  The 
+registry also holds hand-assigned quality, reasoning 
+and coding scores. These are used only to break  
+exact ties between arms and are not part of the  
+learned model.
+Table 1: Six-tier model registry (as configured)
+Tier Model identifier USD/M tok 
+in/out
+Context
+T1 Gemini gemini-3.5-flash-lite 0.075 / 0.30 1,000,000
+T2 Groq openai/gpt-oss-20b 0.10 / 0.20 8,192
+T3 Gemini gemini-3.6-flash 0.15 / 0.60 1,000,000
+T4 Groq qwen/qwen3.8-27b 0.20 / 0.60 32,768
+T5 Groq openai/gpt-oss-120b 0.59 / 0.79 8,192
+T6 Gemini gemini-3.8-flash 0.30 / 1.20 1,000,000
+3
+
+=== PAGE 4 ===
+C. Request pipeline
+Fig. 2 shows the path of a single request. The  
+pipeline first looks for an exact cache hit and then  
+lets a local triage step answer trivial requests  
+directly. Otherwise it extracts the context vector,  
+filters the tiers, scores the eligible arms and calls  
+the winner, moving down the ranked list if a call  
+fails. The reward computed from the outcome  
+updates the arm that served the request, and the  
+outcome is written to the database. If no tier is  
+eligible, the request fails with an error (HTTP 429  
+when the cause is a budget, 503 otherwise) instead  
+of being sent to an unsuitable model.
+Fig. 2. Routing workflow for one request.
+V. METHODOLOGY
+A. Context features
+A prompt is converted to a vector in three steps. 
+TF-IDF [12], with unigrams and bigrams and  
+sublinear term frequency, is fitted once on a seed  
+corpus of 50 short passages that cover software  
+engineering, mathematics and logic, conversational  
+questions and system design. A truncated SVD  
+with 16 components, fitted on the same matrix,  
+projects the sparse TF-IDF vector to 16 dimensions. 
+The result is scaled to unit length:
+(3)
+Here φ(·) is the TF-IDF transform, st is the query  
+text, and Vk holds the k = 16 right singular vectors.  
+The conversation history is appended to the query  
+only when a word-boundary rule set marks the  
+query as dependent on earlier turns (for example,  
+when it contains “it”, “again” or “in Java”). If the  
+text is empty, or none of its tokens occurs in the  
+vocabulary, a uniform unit vector is used. The  
+extractor is a fixed linear pipeline and not a trained  
+classifier, and its vocabulary is limited to the seed  
+corpus, so prompts far from that corpus map to  
+weak or uniform vectors.
+B. Eligibility filtering
+Before scoring, the router discards any tier that  
+violates one of four hard constraints: (i) the circuit  
+breaker for the tier is open; (ii) the estimated input  
+and output tokens exceed the tier's context window; 
+(iii) the estimated request cost exceeds the per-
+request cap, when one is set; or (iv) the daily or  
+monthly spending cap has been reached. The  
+estimated cost of tier a is
+(4)
+where  n are  token  counts  (estimated  at  four  
+characters per token, with an output allowance of at 
+most 512 tokens) and  p are the configured per-
+million-token prices. The eligible set is
+(5)
+where κa(t) = 1 only if all four tests pass. This filter  
+comes from the multi-criteria decision analysis  
+(MCDA) used in our earlier design, but here it is  
+purely a hard filter: it assigns no weights and ranks  
+nothing. Ranking is left entirely to LinUCB.
+C. Disjoint LinUCB
+Each  arm  a keeps  a  matrix  Aa  ∈ ℝ 16×16, 
+initialised to the identity, and a vector ba  ∈ ℝ 16, 
+initialised  to  zero.  The  identity  initialisation  
+corresponds  to  ridge  regression  with  a  
+regularisation weight of one. The ridge estimate  
+and the LinUCB score are
+(6)
+(7)
+The first term of (7) is the expected reward and the  
+second is an uncertainty bonus that shrinks as an  
+arm collects data in a given direction of the context  
+space. The exploration weight is  α = 1.0 in the  
+implementation and can be overridden per request.  
+The router selects
+(8)
+Scores are rounded to five decimals, and ties (for  
+example  between  arms  that  have  never  been 
+updated) are broken by a deterministic suitability  
+4
+
+=== PAGE 5 ===
+value computed from the strategy, the detected task 
+type and complexity, and the tier's configured price, 
+latency and capability. The remaining eligible tiers, 
+in descending score order, form the fallback chain.  
+At first start, when every arm has zero updates, the  
+arms are seeded with eight hand-written examples,  
+each pairing a prompt with assumed rewards for the 
+tiers (a greeting that favours Tier 1, a coding  
+request that favours Tier 4, and so on). The learner  
+therefore starts from informed priors and not from  
+nothing, and early routing reflects those priors as  
+much as learning.
+D. Quality estimate and reward
+Response quality is estimated with deterministic 
+heuristics and not with a judge model. A failed call  
+or an empty response scores zero. Otherwise the  
+score starts at one and is reduced by 0.3 when  
+Markdown code fences are unbalanced, by 0.3  
+when the query asks for code and the response has  
+fewer than 15 words or no code fence, by 0.4 when  
+the response contains a refusal phrase, by 0.35  
+when a fenced Python block fails to parse with  
+Python's ast module, and by 0.5 when the expected  
+result of a simple two-operand arithmetic query  
+does not appear in the response. Explicit user  
+feedback  adds  0.2  (positive)  or  subtracts  0.4 
+(negative). The total is clipped to [0, 1]:
+(9)
+where δk are the penalties that were triggered and βt 
+is  the  feedback  term.  These  checks  look  for 
+structural problems and a few verifiable facts. A  
+response can pass all of them and still be wrong, so  
+Qt is a sanity indicator and not a measure of  
+semantic correctness.
+The reward combines four terms:
+(10)
+(11)
+with Ct = min(1, ct/cref) the cost normalised by a  
+reference cost of USD 0.005, Lt = min(1, lt/lref) the 
+latency normalised by 5,000 ms, and St the success 
+indicator. The weights are wq = 0.40, wc = 0.30, wl 
+= 0.20 and wr = 0.10 (Table 2). For a failed attempt 
+Qt =  St = 0, so the reward reduces to the non-
+positive cost and latency penalty, and it is set to  
+−0.5 if that penalty happens to be zero. Cost is  
+computed from the token usage reported by the  
+provider and the configured prices.
+Table 2: Main parameters of the implementation
+Parameter Value
+Context dimension d 16 (unit norm)
+TF-IDF 1–2-grams, sublinear tf; 50-
+passage seed corpus
+Exploration weight α 1.0
+Initial Aa, ba identity, zero
+Warm-start priors 8 hand-written examples
+Reward weights (wq, wc, wl, wr) 0.40, 0.30, 0.20, 0.10
+Reference cost / latency USD 0.005 / 5,000 ms
+Circuit breaker opens after 2 failures, 30 s
+Completion cache SHA-1, 64 entries, 300 s 
+TTL
+E. Learning update
+Only the arm that produced the outcome is  
+updated:
+(12)
+(13)
+The inverse is maintained incrementally with the  
+Sherman–Morrison identity,
+(14)
+so no matrix inversion is needed per request. The  
+inverse is recomputed exactly after every 500  
+updates  to  limit  numerical  drift,  and  updates 
+containing  non-finite  features  or  rewards  are  
+rejected. Because the arms are disjoint, a good  
+answer from Tier 4 says nothing directly about Tier 
+6; each tier learns its own mapping from context to  
+reward. Algorithm 1 summarises the loop.
+Algorithm 1: Context-aware LinUCB routing of one 
+request
+Input: query q, history h, strategy; arms Aa, ba
+Output: answer and updated arm state
+1.  Look up the cache key; on a hit return the stored 
+answer.
+2.  If the request is simple arithmetic or a greeting, answer 
+locally and stop.
+3.  Compute xt by TF-IDF and SVD (3).
+4.  Build Et from the four hard constraints (5); stop with an 
+error if empty.
+5.  Score every a  ∈ Et with (7); rank by score.
+6.  Call the top tier; on failure move down the ranking, 
+skipping open circuits.
+7.  Compute Qt (9) and rt (10)–(11).
+8.  Update the arms of attempted tiers with (12)–(14).
+9.  Store telemetry and bandit state; cache the answer if no 
+fallback was used.
+F. Completion cache and local fastpath
+The completion cache is an exact-match store.  
+Its key is the SHA-1 digest of the stripped query,  
+the text of up to the last ten history messages, the  
+routing strategy and the identifiers of the currently  
+available models, so the same words in a different  
+conversation, strategy or model configuration do  
+not collide. Entries live for 300 s, at most 64 are  
+5
+
+=== PAGE 6 ===
+kept with least-recently-used eviction, and only  
+responses  that  succeeded  without  fallback  are 
+stored. A hit returns without feature extraction, a  
+provider call or a bandit update. This is a hash  
+lookup and performs no semantic or embedding-
+based matching, so a paraphrase of a cached query  
+misses.
+The local fastpath is a rule-based triage step that 
+answers some requests without any provider call:  
+simple two-operand arithmetic (computed exactly),  
+greetings, and one hard-coded definition query.  
+These requests are marked as locally served in the  
+telemetry, are not counted as calls to a model tier,  
+and do not update any arm. The triage step also  
+assigns a rough task type and complexity for tie-
+breaking. No analyzer LLM is invoked; analyzer-
+named fields remain in the stored records only for  
+compatibility with the earlier design.
+G. Fallback and circuit breaker
+Candidates are tried in score order. A per-tier  
+circuit breaker opens after two consecutive failures  
+and stays open for 30 s, after which the tier is  
+admitted again. Open-circuit tiers are removed by  
+the eligibility filter and, if one still appears in the  
+chain, it is skipped during execution. A skipped  
+candidate is not counted as an attempt and does not  
+affect learning. A candidate that was attempted and  
+failed is recorded with its elapsed time and cost,  
+and its arm is updated with a failed outcome. The  
+arm that finally serves the request is updated with  
+the outcome of its own call. A request fails only  
+when every candidate has failed or been skipped.
+VI. SYSTEM IMPLEMENTATION
+A. Backend and providers
+The backend is a FastAPI application written in  
+Python  with  NumPy  and  scikit-learn  [12].  It 
+exposes endpoints for health checks, single-shot  
+and  streamed  chat  (Server-Sent  Events),  route 
+preview, user feedback, metrics, request history and 
+a benchmark runner, and it applies a simple per-
+client limit of 60 requests per minute. Provider  
+adapters wrap the Gemini API and the OpenAI-
+compatible Groq API. A mock adapter and a local  
+fake provider server, used in the tests, simulate  
+latency, token counts, HTTP 429 and 500 responses 
+and timeouts. API keys are configured per tier.
+B. Persistence and telemetry
+SQLite stores one row per request (query, task  
+type, chosen and served tier, latency components,  
+token  counts,  cost,  reward  and  fallback  
+information), benchmark results, a daily spend roll-
+up used by the budget caps, exponentially weighted 
+latency profiles, and the  bandit_arms table. For  
+each arm that table keeps the dimension,  α, the 
+update count, the cumulative reward, and A, b and 
+the inverse as little-endian 64-bit float blobs. On  
+start-up the blobs are loaded and their sizes are  
+checked, so learning resumes after a restart. The  
+warm-start priors are applied only when every  
+update count is zero.
+C. Dashboard
+The dashboard is a single-page web application  
+written in JavaScript and served by the backend. It  
+has four views: Chat & Router, where requests are 
+sent and the serving tier is shown together with the  
+UCB score, expected reward and uncertainty of  
+each candidate; Model Registry & Tiers; Telemetry 
+& Metering, with latency, cost and per-tier statistics 
+and the state of every bandit arm; and a Benchmark 
+Lab that runs and records comparisons. Answers  
+are streamed as they are generated.
+VII. EXPERIMENTAL SETUP AND 
+EVALUATION
+A. Functional verification
+The automated suite contains 308 tests: 305  
+passed, 3 were skipped and none failed. It covers  
+the  LinUCB  mathematics  (ridge  estimate,  
+Sherman–Morrison update, exploration bonus), the  
+feature  extractor  (output  shape,  unit  norm,  
+behaviour on empty input), the eligibility filter, the  
+reward and quality rules including the AST and  
+arithmetic checks, circuit-breaker transitions, the  
+cache, fallback attribution, the REST and streaming 
+endpoints, adversarial inputs, and persistence of  
+bandit state across a simulated restart. The tests run 
+against a local fake provider so that they do not  
+depend  on  external  APIs.  In  addition,  a  live 
+connectivity probe was run against all six tiers, the  
+health endpoint was queried, and the dashboard was 
+exercised with Playwright.
+B. Benchmark design
+To obtain a first indication of live behaviour,  
+the same ten queries were sent through two policies 
+using the real provider APIs: a fixed baseline that  
+sends every query to Tier 6, and the LinUCB  
+router. Tier 6 was chosen as the baseline because it  
+represents the common practice of using the most  
+capable model for everything. The metrics were the 
+mean, median and 95th-percentile (P95) latency in  
+milliseconds, with failed requests included; the  
+failure rate; the mean heuristic quality  Q, with  
+failures counted as zero; the total cost in US  
+dollars; and the distribution of the tiers chosen by  
+the router. The tiers and their configuration are  
+those in Table 1. Both policies were evaluated on  
+only ten queries, so the comparison indicates  
+behaviour and carries little statistical weight.
+6
+
+=== PAGE 7 ===
+VIII. RESULTS AND DISCUSSION
+A. Benchmark results
+Table 3 and Fig. 3 summarise the comparison.  
+All six tiers answered the connectivity probes, and  
+bandit state was restored correctly after a restart in  
+the persistence test; the rest of this section concerns 
+the ten-query comparison.
+Table 3: Ten-query comparison with the fixed Tier 6 
+baseline
+Metric Fixed Tier 6 LinUCB router
+Mean latency (ms) 26,549.9 898.1
+Median latency (ms) 901.6 858.4
+P95 latency (ms) 67,776.6 1,887.1
+Failure rate 60% (6/10) 50% (5/10)
+Mean heuristic quality 0.40 0.50
+Total cost (USD) 0.000562 0.000718
+Fig. 3. (a) Latency of the two policies (log scale). (b) 
+Share of the ten LinUCB requests served by each tier or 
+by the local fastpath.
+B. Latency
+The mean and P95 latencies of the baseline are  
+about 30 and 36 times those of the router, but they  
+are dominated by a few very slow requests in a run  
+affected by rate-limit failures. The median is the  
+more robust statistic here: 858.4 ms against 901.6  
+ms, a reduction of about 4.8%, which is small  
+compared with what ten samples can resolve. We  
+therefore do not read the large mean and P95  
+reductions as a speed-up caused by routing. They  
+mostly reflect how the baseline behaved when its  
+single endpoint was throttled.
+C. Reliability
+Both systems failed often: 6 of 10 requests for  
+the baseline and 5 of 10 for the router. A difference 
+of one request is not meaningful at this sample size. 
+The failures in the baseline run were associated  
+with provider rate limits. Whether the same holds  
+for every failure in the router run is not established  
+by the recorded summary. What the result does  
+show is that spreading requests over two providers  
+did not remove failures, and a router that sits on top 
+of the same limited accounts cannot create capacity.
+D. Quality
+Mean heuristic quality was 0.40 for the baseline 
+and 0.50 for the router. Failed requests score zero,  
+and both values equal the fraction of requests that  
+succeeded (4/10 and 5/10). Every answer that was  
+returned therefore passed all of the heuristic checks, 
+and the metric cannot separate the two systems  
+beyond their success counts. The difference reflects 
+one  additional  successful  request,  not  better  
+answers, so we draw no conclusion about quality.
+E. Cost
+The  router's  total  cost  was  higher:  USD  
+0.000718  against  0.000562,  about  28%  more, 
+although the absolute difference is only USD  
+0.00016. Failed requests that returned no tokens  
+were not charged, so the baseline's lower total  
+partly reflects that it completed fewer requests. This 
+experiment therefore does not show that routing  
+reduced cost and must not be cited as evidence of  
+savings. Whether routing to cheaper tiers lowers the 
+cost per successful answer, as the prices in Table 1  
+suggest it could, remains to be tested on a larger set 
+with comparable completion rates.
+F. Routing distribution
+Fig. 3(b) shows where the router sent the ten  
+requests: four to Tier 4, three to Tier 6, two to Tier  
+2 and one to the local fastpath, which needed no  
+provider call. Tiers 1, 3 and 5 were not selected in  
+this run. With ten requests, hand-written warm-start 
+priors and no per-query-category analysis, this  
+distribution says little about how far the learner has 
+adapted. It shows only that the router did not  
+simply send everything to the most capable tier.
+IX. LIMITATIONS AND THREATS TO 
+VALIDITY
+Sample size.  Ten  queries  per  policy,  one  
+baseline, no repeated runs, no confidence intervals  
+and no significance tests. Every difference in Table  
+3 amounts to at most a request or two.
+Provider limits. Rate-limit failures shaped the  
+latency and reliability figures, and the results are  
+tied to the accounts, configuration and date on  
+which the comparison was run.
+Baselines and ablations.  Only a fixed Tier 6  
+baseline was run. There is no always-smallest,  
+random or static-rule baseline, no comparison with  
+the earlier analyzer-and-MCDA design or with  
+published routers, and no ablation of the features,  
+cache, filter or fallback.
+7
+
+=== PAGE 8 ===
+Quality measurement. Quality is a heuristic.  
+No reference answers or human judgements were  
+used in the comparison. A 130-prompt set with  
+reference answers across six categories has been  
+prepared for that purpose, but it was not part of the  
+ten-query comparison reported here.
+Priors and tie-breaking.  The learner starts  
+from eight hand-written examples, the seed corpus  
+has only 50 passages, and ties are broken with  
+hand-assigned  tier  scores.  In  ten  requests  the 
+contribution of learning cannot be separated from  
+these priors.
+Reward design. The weights and the reference  
+cost and latency are set by hand and have not been  
+tuned. A failed attempt receives a reward between  
+−0.5 and 0, and because the penalty is the cost and  
+latency term, a slow failure can be penalised less  
+than an immediate one. The linear reward model is  
+an assumption, and no mechanism discounts old  
+observations when provider behaviour drifts.
+Cache, fastpath and estimates.  The cache  
+matches exact keys only, the fastpath rules are  
+narrow and hand-written, and token counts for  
+eligibility are character-based estimates. Prices,  
+context  windows  and  model  identifiers  are  
+configured values that providers may change.
+X. CONCLUSION AND FUTURE WORK
+We presented a context-aware LLM router that  
+combines TF-IDF and SVD context features, a hard 
+eligibility filter and a disjoint LinUCB bandit over  
+six model tiers, with a reward built from quality,  
+cost, latency and reliability. Around the learner sit  
+an exact-match completion cache, a local fastpath,  
+ordered fallback with a circuit breaker, SQLite  
+persistence  and  a  monitoring  dashboard.  The  
+implementation is covered by 305 passing tests. In  
+a first live comparison on ten queries, the router  
+had a median latency close to that of an always-
+Tier-6 baseline, one fewer failed request and a  
+higher cost, and none of these differences can be  
+called established. At this stage the main value of  
+the work is an integrated, inspectable system and an 
+honest account of what remains to be shown.
+The next steps follow from the limitations. We  
+plan to run the prepared 130-prompt set with  
+reference  grading  and  repeated  passes,  report  
+intervals, and add always-smallest, random-among-
+eligible,  static-rule  and  earlier-design  baselines 
+together with ablations of each component. We also 
+plan to inject provider failures in a controlled way  
+to measure the fallback and the circuit breaker, to  
+compare  TF-IDF  with  SVD  against  sentence  
+embeddings,  to  validate  the  quality  heuristics 
+against reference grading or human judgement, to  
+discount old observations when provider behaviour  
+drifts, to start new models from sensible priors, and 
+to extend budget handling to whole sessions.
+References:
+[1] L. Chen, M. Zaharia, and J. Zou, “FrugalGPT: How  
+to use large language models while reducing cost and 
+improving performance,” arXiv:2305.05176, 2023.
+[2] D. Ding  et al., “Hybrid LLM: Cost-efficient and  
+quality-aware query routing,” in  Proc. Int. Conf.  
+Learn. Represent. (ICLR), 2024.
+[3] I. Ong et al., “RouteLLM: Learning to route LLMs  
+with preference data,” in  Proc. Int. Conf. Learn.  
+Represent. (ICLR), 2025.
+[4] L. Li, W. Chu, J. Langford, and R. E. Schapire, “A  
+contextual-bandit  approach  to  personalized  news 
+article recommendation,” in  Proc. 19th Int. Conf.  
+World Wide Web (WWW), 2010, pp. 661–670.
+[5] Q. J. Hu  et al., “RouterBench: A benchmark for  
+multi-LLM  routing  system,”  arXiv:2403.12031,  
+2024.
+[6] Q. H. Nguyen et al., “MetaLLM: A high-performant 
+and cost-efficient dynamic framework for wrapping  
+LLMs,” arXiv:2407.10834, 2024.
+[7] X. Wang  et al., “MixLLM: Dynamic routing in  
+mixed large language models,” in  Proc. NAACL 
+(Long  Papers),  2025,  pp.  10912–10922,  doi:  
+10.18653/v1/2025.naacl-long.545.
+[8] X. Dai, J. Li, X. Liu, A. Yu, and J. C. S. Lui, “Cost-
+effective online multi-LLM selection with versatile  
+reward models,” arXiv:2405.16587, 2024.
+[9] P.  Panda,  R.  Magazine,  C.  Devaguptapu,  S.  
+Takemori, and V. Sharma, “Adaptive LLM routing  
+under  budget  constraints,”  in  Findings  Assoc. 
+Comput.  Linguistics:  EMNLP  2025,  2025,  pp. 
+23934–23949,  doi:  10.18653/v1/2025.findings-
+emnlp.1301.
+[10] M. Poon, X. Dai, X. Liu, F. Kong, J. C. S. Lui,  
+and  J.  Zuo,  “Online  multi-LLM  selection  via  
+contextual  bandits  under  unstructured  context  
+evolution,” in Proc. AAAI Conf. Artif. Intell., vol. 40, 
+no.  29,  2026,  pp.  24855–24863,  doi:  
+10.1609/aaai.v40i29.39672.
+[11] Y. Abbasi-Yadkori, D. Pál, and C. Szepesvári,  
+“Improved algorithms for linear stochastic bandits,”  
+in Adv. Neural Inf. Process. Syst. (NeurIPS), vol. 24, 
+2011.
+[12] F. Pedregosa  et al. , “Scikit-learn: Machine  
+learning in Python,” J. Mach. Learn. Res. , vol. 12,  
+pp. 2825–2830, 2011.
+8
+

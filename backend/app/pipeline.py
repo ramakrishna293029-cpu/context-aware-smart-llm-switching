@@ -12,8 +12,10 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import threading
 import time
 from collections import OrderedDict
+import numpy as np
 from dataclasses import dataclass, field
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
@@ -38,10 +40,12 @@ from .tracker import estimate_cost_usd, tracker
 _COMPLETION_CACHE: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()
 _COMPLETION_CACHE_MAX = 64
 _COMPLETION_CACHE_TTL = 300.0
+_CACHE_LOCK: threading.Lock = threading.Lock()
 
 
 def clear_completion_cache() -> None:
-    _COMPLETION_CACHE.clear()
+    with _CACHE_LOCK:
+        _COMPLETION_CACHE.clear()
 
 
 def check_spend_budgets() -> None:
@@ -461,22 +465,76 @@ def _completion_key(query: str, history: List[ChatMessage], strategy: str, model
 
 
 def completion_cache_get(key: str) -> Optional[dict]:
-    entry = _COMPLETION_CACHE.get(key)
-    if not entry:
-        return None
-    ts, payload = entry
-    if time.monotonic() - ts > _COMPLETION_CACHE_TTL:
-        _COMPLETION_CACHE.pop(key, None)
-        return None
-    _COMPLETION_CACHE.move_to_end(key)
-    return payload
+    with _CACHE_LOCK:
+        entry = _COMPLETION_CACHE.get(key)
+        if not entry:
+            return None
+        ts, payload = entry
+        if time.monotonic() - ts > _COMPLETION_CACHE_TTL:
+            _COMPLETION_CACHE.pop(key, None)
+            return None
+        _COMPLETION_CACHE.move_to_end(key)
+        return payload
 
 
 def completion_cache_put(key: str, payload: dict) -> None:
-    _COMPLETION_CACHE[key] = (time.monotonic(), payload)
-    _COMPLETION_CACHE.move_to_end(key)
-    while len(_COMPLETION_CACHE) > _COMPLETION_CACHE_MAX:
-        _COMPLETION_CACHE.popitem(last=False)
+    with _CACHE_LOCK:
+        _COMPLETION_CACHE[key] = (time.monotonic(), payload)
+        _COMPLETION_CACHE.move_to_end(key)
+        while len(_COMPLETION_CACHE) > _COMPLETION_CACHE_MAX:
+            _COMPLETION_CACHE.popitem(last=False)
+
+
+def semantic_cache_search(
+    query_vec: Optional[np.ndarray], strategy: str, threshold: float = 0.985
+) -> Optional[dict]:
+    """Scans the completion cache using vectorized cosine similarity on 16D feature vectors.
+
+    Enables instant cache hits on semantically identical queries with minor phrasing differences.
+    """
+    if query_vec is None:
+        return None
+    q_arr = np.asarray(query_vec, dtype=np.float64).reshape(-1)
+    q_norm = float(np.linalg.norm(q_arr))
+    if q_norm == 0.0:
+        return None
+    q_unit = q_arr / q_norm
+    now = time.monotonic()
+
+    with _CACHE_LOCK:
+        if len(_COMPLETION_CACHE) == 0:
+            return None
+
+        valid_payloads = []
+        unit_vecs = []
+        for k in reversed(list(_COMPLETION_CACHE.keys())):
+            entry = _COMPLETION_CACHE.get(k)
+            if not entry:
+                continue
+            ts, payload = entry
+            if now - ts > _COMPLETION_CACHE_TTL:
+                continue
+            if payload.get("strategy") and payload.get("strategy") != strategy:
+                continue
+            c_vec = payload.get("vector")
+            if c_vec is not None:
+                c_arr = np.asarray(c_vec, dtype=np.float64).reshape(-1)
+                c_norm = float(np.linalg.norm(c_arr))
+                if c_norm > 0:
+                    unit_vecs.append(c_arr / c_norm)
+                    valid_payloads.append(payload)
+
+        if not unit_vecs:
+            return None
+
+        # Vectorized batch cosine similarity
+        matrix = np.array(unit_vecs, dtype=np.float64)  # (M, 16)
+        sims = np.dot(matrix, q_unit)  # (M,)
+        for idx, sim in enumerate(sims):
+            if float(sim) >= threshold:
+                return valid_payloads[idx]
+
+    return None
 
 
 @dataclass
@@ -962,7 +1020,7 @@ def _get_local_decision(
             latency_ms=0.01,
         )
         return AnalyzerDecision(
-            task_type="general",
+            task_type="greeting",
             complexity="low",
             required_capability="tier_1",
             reason="Simple greeting answered directly by base model in self-mode.",
@@ -1050,15 +1108,27 @@ def _get_local_decision(
     )
     is_math = any(c in q_lower for c in math_cues)
 
+    # Architecture / Frontier System Design cues
+    architecture_cues = (
+        "design a", "architecture", "distributed system", "distributed database",
+        "fault-tolerant", "microservices", "raft consensus", "multi-region",
+        "scalability", "load balancer", "paxos",
+    )
+    is_architecture = any(c in q_lower for c in architecture_cues)
+
     # Deep reasoning classification
     reasoning_cues = (
-        "prove", "proof", "irrational", "why", "explain", "logic", "deduce",
+        "prove", "proof", "irrational", "why", "logic", "deduce",
         "trade-off", "counterfactual", "paradox", "hypothesis", "implications",
-        "root cause", "consequences", "consensus", "raft", "paxos",
-        "distributed system", "distributed database", "distributed", "architecture",
-        "fault-tolerant", "microservices", "synthesize", "assess",
+        "root cause", "consequences", "synthesize", "assess",
     )
-    is_reasoning = any(c in q_lower for c in reasoning_cues)
+    is_reasoning = any(c in q_lower for c in reasoning_cues) and not is_architecture
+
+    # Summarization cues
+    summarize_cues = (
+        "summarize", "summary", "tl;dr", "tldr", "bullet points", "in a nutshell", "key points", "briefly",
+    )
+    is_summarize = any(c in q_lower for c in summarize_cues)
 
     # Factual classification
     factual_cues = (
@@ -1069,10 +1139,14 @@ def _get_local_decision(
 
     if is_coding:
         task_type = "coding"
+    elif is_architecture:
+        task_type = "architecture"
     elif is_reasoning:
         task_type = "reasoning"
     elif is_math:
         task_type = "math"
+    elif is_summarize:
+        task_type = "summarization"
     elif is_factual:
         task_type = "factual"
     else:
@@ -1081,11 +1155,14 @@ def _get_local_decision(
     # Complexity classification
     high_complexity_cues = (
         "fault-tolerant", "distributed", "consensus", "step by step",
-        "in detail", "prove", "architecture", "microservices", "scalability",
+        "in detail", "architecture", "microservices", "scalability",
         "concurrency", "trade-off", "deep dive", "advanced", "complex", "raft", "paxos",
     )
-    is_high_complexity = word_count >= 25 or any(c in q_lower for c in high_complexity_cues)
-    is_low_complexity = word_count <= 8 and not is_high_complexity and not is_reasoning and not is_coding
+    is_high_complexity = word_count >= 25 or is_architecture or any(c in q_lower for c in high_complexity_cues)
+    is_low_complexity = (
+        (word_count <= 8 and (is_factual or word_count <= 4))
+        or (is_summarize and word_count <= 22)
+    ) and not is_high_complexity and not is_reasoning and not is_coding and not is_architecture
 
     if is_high_complexity:
         complexity = "high"
@@ -1103,9 +1180,11 @@ def _get_local_decision(
     if task_type == "coding":
         required_capability = "tier_4"
     elif task_type in ("reasoning", "math"):
-        required_capability = "tier_6" if complexity == "high" else "tier_5"
-    elif complexity == "high":
+        required_capability = "tier_5"
+    elif task_type == "architecture" or complexity == "high":
         required_capability = "tier_6"
+    elif task_type == "summarization" and complexity == "low":
+        required_capability = "tier_1"
     elif complexity == "medium":
         required_capability = "tier_3"
     else:
@@ -1161,6 +1240,13 @@ async def run_unary_chat(
     # Step 1: Context-Aware Completion Cache check - instant return on cache hit
     cache_key = _completion_key(query, history, strategy, ",".join(m.model_id for m in available))
     cached = completion_cache_get(cache_key)
+    cache_source = "exact_cache"
+    if not cached and not history:
+        q_vec = feature_extractor.extract(query)
+        cached = semantic_cache_search(q_vec, strategy=strategy, threshold=0.985)
+        if cached:
+            cache_source = "semantic_cache"
+
     if cached and cached.get("response"):
         cached_mid = cached.get("model_id")
         cached_model = reg.get(cached_mid) if cached_mid else (available[0] if available else None)
@@ -1193,7 +1279,7 @@ async def run_unary_chat(
             ttft_ms=0.0,
             analyzer_cost=0.0,
             fallback_used=False,
-            fallback_reason="exact_cache",
+            fallback_reason=cache_source,
             escalation_used=False,
             escalation_reason=None,
             original_tier=None,
@@ -1384,6 +1470,7 @@ async def run_unary_chat(
         response_text=content,
         query=query,
         tracker=tracker,
+        strategy=strategy,
     )
 
     # Step 7: Build response payload with LinUCB metrics
@@ -1432,6 +1519,8 @@ async def run_unary_chat(
             "uncertainty": outcome.uncertainty,
             "reward": outcome.reward,
             "scores": outcome.scores,
+            "vector": x_t,
+            "strategy": strategy,
         })
     return to_chat_response(outcome)
 
@@ -1459,6 +1548,13 @@ async def iter_chat_sse(
     # Step 1: Context-Aware Completion Cache check - instant return on cache hit
     cache_key = _completion_key(query, history, strategy, ",".join(m.model_id for m in available))
     cached = completion_cache_get(cache_key)
+    cache_source = "exact_cache"
+    if not cached and not history:
+        q_vec = feature_extractor.extract(query)
+        cached = semantic_cache_search(q_vec, strategy=strategy, threshold=0.985)
+        if cached:
+            cache_source = "semantic_cache"
+
     if cached and cached.get("response"):
         text = cached["response"]
         yield {"event": "delta", "text": text}
@@ -1493,7 +1589,7 @@ async def iter_chat_sse(
             ttft_ms=0.0,
             analyzer_cost=0.0,
             fallback_used=False,
-            fallback_reason="exact_cache",
+            fallback_reason=cache_source,
             escalation_used=False,
             escalation_reason=None,
             original_tier=None,
@@ -1720,6 +1816,7 @@ async def iter_chat_sse(
         response_text=content,
         query=query,
         tracker=tracker,
+        strategy=strategy,
     )
 
     # Step 7: Done event payload
@@ -1768,5 +1865,7 @@ async def iter_chat_sse(
             "uncertainty": outcome.uncertainty,
             "reward": outcome.reward,
             "scores": outcome.scores,
+            "vector": x_t,
+            "strategy": strategy,
         })
     yield done_event_payload(outcome)

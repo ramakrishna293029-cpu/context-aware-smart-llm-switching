@@ -285,6 +285,9 @@ export function renderActiveSessionMessages(sessionMgr = null) {
 
   // Zero-State: Welcome Hero with Architectural Routing Scenarios
   if (!active || !Array.isArray(active.messages) || active.messages.length === 0) {
+    if (typeof window !== "undefined" && typeof window.resetPipelineRibbon === "function") {
+      window.resetPipelineRibbon();
+    }
     container.innerHTML = `
       <div class="welcome-hero" id="welcome-hero">
         <div class="welcome-eyebrow-badge">
@@ -303,7 +306,7 @@ export function renderActiveSessionMessages(sessionMgr = null) {
             <div class="welcome-prompt-header">
               <span class="welcome-prompt-icon">⚡</span>
               <span class="welcome-prompt-title">Fast Caching</span>
-              <span class="node-tier-pill t1" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:9999px; background:rgba(16,185,129,0.12); color:#10B981; border:1px solid rgba(16,185,129,0.25); font-family:var(--font-mono, monospace);">Tier 1</span>
+              <span class="node-tier-pill t1" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:2px; background:rgba(255,255,255,0.08); color:#D4D4D8; border:1px solid rgba(255,255,255,0.18); font-family:var(--font-mono, monospace);">Tier 1</span>
             </div>
             <div class="welcome-prompt-desc" style="font-size:12.5px; color:var(--text-secondary); line-height:1.45; margin-top:4px;">
               Summarize the primary benefits of semantic caching in 2 bullet points.
@@ -315,7 +318,7 @@ export function renderActiveSessionMessages(sessionMgr = null) {
             <div class="welcome-prompt-header">
               <span class="welcome-prompt-icon">⚖️</span>
               <span class="welcome-prompt-title">Database Workloads</span>
-              <span class="node-tier-pill t3" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:9999px; background:rgba(56,189,248,0.12); color:#38BDF8; border:1px solid rgba(56,189,248,0.25); font-family:var(--font-mono, monospace);">Tier 3</span>
+              <span class="node-tier-pill t3" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:2px; background:rgba(255,255,255,0.08); color:#D4D4D8; border:1px solid rgba(255,255,255,0.18); font-family:var(--font-mono, monospace);">Tier 3</span>
             </div>
             <div class="welcome-prompt-desc" style="font-size:12.5px; color:var(--text-secondary); line-height:1.45; margin-top:4px;">
               Compare relational databases and document stores for high-throughput write workloads.
@@ -327,7 +330,7 @@ export function renderActiveSessionMessages(sessionMgr = null) {
             <div class="welcome-prompt-header">
               <span class="welcome-prompt-icon">🐍</span>
               <span class="welcome-prompt-title">Thread-Safe LRU</span>
-              <span class="node-tier-pill t4" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:9999px; background:rgba(139,92,246,0.12); color:#A78BFA; border:1px solid rgba(139,92,246,0.25); font-family:var(--font-mono, monospace);">Tier 4</span>
+              <span class="node-tier-pill t4" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:2px; background:rgba(255,255,255,0.08); color:#D4D4D8; border:1px solid rgba(255,255,255,0.18); font-family:var(--font-mono, monospace);">Tier 4</span>
             </div>
             <div class="welcome-prompt-desc" style="font-size:12.5px; color:var(--text-secondary); line-height:1.45; margin-top:4px;">
               Write a thread-safe Python implementation of an LRU Cache with TTL expiration.
@@ -339,7 +342,7 @@ export function renderActiveSessionMessages(sessionMgr = null) {
             <div class="welcome-prompt-header">
               <span class="welcome-prompt-icon">📐</span>
               <span class="welcome-prompt-title">Mathematical Proof</span>
-              <span class="node-tier-pill t5" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:9999px; background:rgba(245,158,11,0.12); color:#FBBF24; border:1px solid rgba(245,158,11,0.25); font-family:var(--font-mono, monospace);">Tier 5</span>
+              <span class="node-tier-pill t5" style="margin-left:auto; font-size:10.5px; padding:2px 7px; border-radius:2px; background:rgba(255,255,255,0.08); color:#D4D4D8; border:1px solid rgba(255,255,255,0.18); font-family:var(--font-mono, monospace);">Tier 5</span>
             </div>
             <div class="welcome-prompt-desc" style="font-size:12.5px; color:var(--text-secondary); line-height:1.45; margin-top:4px;">
               Prove that the square root of 2 is irrational and analyze its algebraic implications.
@@ -384,6 +387,23 @@ export function renderActiveSessionMessages(sessionMgr = null) {
   });
 
   smoothScrollToBottom(container);
+
+  // Sync topology ribbon with active session's latest model tier
+  const lastAssistant = [...active.messages].reverse().find((m) => m.role === "assistant");
+  if (lastAssistant && lastAssistant.meta && typeof window !== "undefined" && typeof window.updatePipelineDone === "function") {
+    const tier = lastAssistant.meta.model?.tier || lastAssistant.meta.target_tier || lastAssistant.meta.selected_model?.tier;
+    if (tier) {
+      window.updatePipelineDone({
+        model: lastAssistant.meta.model || { tier, model_name: lastAssistant.meta.model_name },
+        target_tier: tier,
+        latency_ms: lastAssistant.meta.latency_ms,
+        total_latency_ms: lastAssistant.meta.total_latency_ms,
+        total_cost_usd: lastAssistant.meta.cost_usd ?? lastAssistant.meta.total_cost_usd,
+      });
+    }
+  } else if (typeof window !== "undefined" && typeof window.resetPipelineRibbon === "function") {
+    window.resetPipelineRibbon();
+  }
 }
 
 /**
@@ -577,7 +597,7 @@ export function createStreamingPlaceholder(initialQuery = "") {
       const body = $(`${cardId}_body`);
       if (body) {
         body.innerHTML = `
-          <div style="padding:10px 14px;background:rgba(244,63,94,0.08);border:1px solid rgba(244,63,94,0.25);border-radius:8px;color:var(--signal-rose, #F43F5E);font-size:13px;display:flex;align-items:center;gap:8px;">
+          <div style="padding:10px 14px;background:rgba(255,255,255,0.06);border:1px solid rgba(255,255,255,0.15);border-radius:8px;color:#E4E4E7;font-size:13px;display:flex;align-items:center;gap:8px;">
             <span>⚠️</span>
             <span>${escapeHtml(err || "Stream connection failed")}</span>
           </div>`;
@@ -705,11 +725,11 @@ export function buildAssistantCardElement(query, text, data = {}) {
         return `
           <tr class="${isWinner ? "selected" : ""}">
             <td><strong>${escapeHtml(armId)}</strong></td>
-            <td style="color:#38BDF8; font-weight:600;">${s.ucb_score != null ? s.ucb_score.toFixed(4) : "—"}</td>
-            <td style="color:#34D399;">${s.expected_reward != null ? s.expected_reward.toFixed(4) : "—"}</td>
-            <td style="color:#FBBF24;">${s.uncertainty != null ? s.uncertainty.toFixed(4) : "—"}</td>
+            <td style="color:#FFFFFF; font-weight:600;">${s.ucb_score != null ? s.ucb_score.toFixed(4) : "—"}</td>
+            <td style="color:#D4D4D8;">${s.expected_reward != null ? s.expected_reward.toFixed(4) : "—"}</td>
+            <td style="color:#A1A1AA;">${s.uncertainty != null ? s.uncertainty.toFixed(4) : "—"}</td>
             <td>${s.pull_count != null ? s.pull_count : 0}</td>
-            <td>${isWinner ? '<span class="status-pill status-pill-active" style="background:rgba(56,189,248,0.2); color:#38BDF8; padding:2px 6px; border-radius:9999px; font-size:10px;">✓ Selected</span>' : '<span style="color:var(--text-muted);">—</span>'}</td>
+            <td>${isWinner ? '<span class="status-pill status-pill-active" style="background:rgba(255,255,255,0.12); color:#FFFFFF; border:1px solid rgba(255,255,255,0.3); padding:2px 6px; border-radius:9999px; font-size:10px;">✓ Selected</span>' : '<span style="color:var(--text-muted);">—</span>'}</td>
           </tr>
         `;
       })
@@ -805,10 +825,10 @@ export function buildAssistantCardElement(query, text, data = {}) {
                 <div class="wf-seg verification" style="width: ${pVerif}%;" title="Verification: ${verifLat.toFixed(1)}ms"></div>
               </div>
               <div class="waterfall-legend">
-                <span style="color:#8B5CF6;">⚡ LinUCB Routing: ${routerLat.toFixed(1)}ms</span>
-                <span style="color:#94A3B8;">⏱ Prep: ${Math.round(prepLat)}ms</span>
-                <span style="color:var(--signal-indigo, #6366F1);">💬 Gen: ${Math.round(genLat)}ms</span>
-                <span style="color:var(--signal-emerald, #30D158);">✓ Verif: ${verifLat.toFixed(1)}ms</span>
+                <span style="color:#D4D4D8;">⚡ LinUCB Routing: ${routerLat.toFixed(1)}ms</span>
+                <span style="color:#A1A1AA;">⏱ Prep: ${Math.round(prepLat)}ms</span>
+                <span style="color:#E4E4E7;">💬 Gen: ${Math.round(genLat)}ms</span>
+                <span style="color:#FFFFFF;">✓ Verif: ${verifLat.toFixed(1)}ms</span>
               </div>
             </div>
 
@@ -827,25 +847,25 @@ export function buildAssistantCardElement(query, text, data = {}) {
               <div class="linucb-strip-grid">
                 <div class="linucb-stat-card">
                   <div class="linucb-stat-label">UCB Score</div>
-                  <div class="linucb-stat-val" style="color:#38BDF8;">
+                  <div class="linucb-stat-val" style="color:#FFFFFF;">
                     ${banditScore != null ? banditScore.toFixed(4) : selectedCandidate ? selectedCandidate.total?.toFixed(4) ?? "—" : "—"}
                   </div>
                 </div>
                 <div class="linucb-stat-card">
                   <div class="linucb-stat-label">Exploitation (θ̂ᵀx)</div>
-                  <div class="linucb-stat-val" style="color:#34D399;">
+                  <div class="linucb-stat-val" style="color:#E4E4E7;">
                     ${expReward != null ? expReward.toFixed(4) : "—"}
                   </div>
                 </div>
                 <div class="linucb-stat-card">
                   <div class="linucb-stat-label">Exploration (α·σ)</div>
-                  <div class="linucb-stat-val" style="color:#FBBF24;">
+                  <div class="linucb-stat-val" style="color:#A1A1AA;">
                     ${uncertainty != null ? uncertainty.toFixed(4) : "—"}
                   </div>
                 </div>
                 <div class="linucb-stat-card">
                   <div class="linucb-stat-label">Reward (R)</div>
-                  <div class="linucb-stat-val" style="color:${rewardVal != null && rewardVal >= 0 ? "#4ADE80" : "#F87171"};">
+                  <div class="linucb-stat-val" style="color:${rewardVal != null && rewardVal >= 0 ? "#FFFFFF" : "#71717A"};">
                     ${rewardVal != null ? (rewardVal >= 0 ? "+" : "") + rewardVal.toFixed(4) : "—"}
                   </div>
                 </div>

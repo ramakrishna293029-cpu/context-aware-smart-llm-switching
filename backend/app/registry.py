@@ -22,29 +22,31 @@ from .security import ResolvedCredentials, resolve_credentials_from_headers
 # ---------------------------------------------------------------------------
 KNOWN_MODELS: Dict[str, tuple] = {
     # 6 Core Architecture Tiers + Analyzer
+    # Pricing verified from official Google AI Studio (ai.google.dev/pricing)
+    # and GroqCloud (groq.com/pricing) as of November 10, 2026.
     "gemini:gemini-3.1-flash-lite":     (0.82, 0.80, 0.80, 0.050, 0.20, 250, 1000000),
-    "gemini:gemini-3.5-flash-lite":     (0.82, 0.78, 0.78, 0.075, 0.30, 300, 1000000),
-    "groq:openai/gpt-oss-20b":          (0.84, 0.80, 0.82, 0.100, 0.20, 200, 8192),
-    "gemini:gemini-3.6-flash":          (0.88, 0.85, 0.86, 0.150, 0.60, 450, 1000000),
-    "groq:qwen/qwen3.8-27b":            (0.92, 0.88, 0.96, 0.200, 0.60, 320, 32768),
-    "groq:openai/gpt-oss-120b":         (0.96, 0.97, 0.92, 0.590, 0.79, 480, 8192),
-    "gemini:gemini-3.8-flash":          (0.97, 0.95, 0.94, 0.300, 1.20, 600, 1000000),
-    "gemini:gemini-3.5-flash":          (0.86, 0.82, 0.82, 0.150, 0.60, 400, 1000000),
+    "gemini:gemini-3.5-flash-lite":     (0.82, 0.78, 0.78, 0.075, 0.30, 300, 1048576),
+    "groq:openai/gpt-oss-20b":          (0.84, 0.80, 0.82, 0.075, 0.30, 200, 131072),
+    "gemini:gemini-3.6-flash":          (0.88, 0.85, 0.86, 0.150, 0.60, 450, 1048576),
+    "groq:qwen/qwen3.8-27b":            (0.92, 0.88, 0.96, 0.800, 4.00, 320, 131072),
+    "groq:openai/gpt-oss-120b":         (0.96, 0.97, 0.92, 0.150, 0.60, 480, 131072),
+    "gemini:gemini-3.8-flash":          (0.97, 0.95, 0.94, 0.300, 1.20, 600, 1048576),
+    "gemini:gemini-3.5-flash":          (0.86, 0.82, 0.82, 0.150, 0.60, 400, 1048576),
 
     # Legacy Gemini models
-    "gemini:gemini-2.5-flash-lite":     (0.80, 0.72, 0.75, 0.075, 0.30, 400, 1000000),
-    "gemini:gemini-2.5-flash":          (0.86, 0.80, 0.82, 0.150, 0.60, 600, 1000000),
-    "gemini:gemini-flash-latest":       (0.86, 0.80, 0.82, 0.150, 0.60, 600, 1000000),
-    "gemini:gemini-1.5-flash":          (0.80, 0.72, 0.75, 0.075, 0.30, 700, 1000000),
-    "gemini:gemini-2.5-pro":            (0.95, 0.94, 0.92, 1.250, 5.00, 1200, 2000000),
-    "gemini:gemini-1.5-pro":            (0.92, 0.90, 0.88, 1.250, 5.00, 1200, 2000000),
+    "gemini:gemini-2.5-flash-lite":     (0.80, 0.72, 0.75, 0.075, 0.30, 400, 1048576),
+    "gemini:gemini-2.5-flash":          (0.86, 0.80, 0.82, 0.150, 0.60, 600, 1048576),
+    "gemini:gemini-flash-latest":       (0.86, 0.80, 0.82, 0.150, 0.60, 600, 1048576),
+    "gemini:gemini-1.5-flash":          (0.80, 0.72, 0.75, 0.075, 0.30, 700, 1048576),
+    "gemini:gemini-2.5-pro":            (0.95, 0.94, 0.92, 1.250, 5.00, 1200, 2097152),
+    "gemini:gemini-1.5-pro":            (0.92, 0.90, 0.88, 1.250, 5.00, 1200, 2097152),
 
     # Legacy Groq models
-    "groq:groq/compound-mini":         (0.84, 0.82, 0.84, 0.08, 0.15, 200, 128000),
-    "groq:qwen/qwen3.6-27b":            (0.90, 0.86, 0.96, 0.20, 0.60, 350, 32768),
-    "groq:llama-3.3-70b-versatile":     (0.91, 0.88, 0.86, 0.59, 0.79, 450, 128000),
-    "groq:llama-3.1-8b-instant":        (0.75, 0.70, 0.72, 0.05, 0.08, 200, 128000),
-    "groq:deepseek-r1-distill-llama-70b": (0.94, 0.96, 0.90, 0.59, 0.79, 700, 128000),
+    "groq:groq/compound-mini":         (0.84, 0.82, 0.84, 0.08, 0.15, 200, 131072),
+    "groq:qwen/qwen3.6-27b":            (0.90, 0.86, 0.96, 0.80, 4.00, 350, 131072),
+    "groq:llama-3.3-70b-versatile":     (0.91, 0.88, 0.86, 0.59, 0.79, 450, 131072),
+    "groq:llama-3.1-8b-instant":        (0.75, 0.70, 0.72, 0.05, 0.08, 200, 131072),
+    "groq:deepseek-r1-distill-llama-70b": (0.94, 0.96, 0.90, 0.59, 0.79, 700, 131072),
 
     # Direct OpenAI models
     "openai:gpt-4o-mini":               (0.82, 0.80, 0.82, 0.15, 0.60, 500, 128000),
@@ -72,14 +74,14 @@ KNOWN_MODELS: Dict[str, tuple] = {
     "mock:demo-powerful":               (0.98, 0.96, 0.95, 0.00, 0.00, 800, 64000),
 }
 
-# Fallback tier defaults
+# Fallback tier defaults (Verified against official Google AI Studio and GroqCloud APIs)
 ANALYZER_DEFAULTS = (0.82, 0.80, 0.80, 0.05, 0.20, 250, 1000000)
-TIER1_DEFAULTS = (0.82, 0.78, 0.78, 0.075, 0.30, 300, 1000000)
-TIER2_DEFAULTS = (0.84, 0.80, 0.82, 0.10, 0.20, 200, 8192)
-TIER3_DEFAULTS = (0.88, 0.85, 0.86, 0.15, 0.60, 450, 1000000)
-TIER4_DEFAULTS = (0.92, 0.88, 0.96, 0.20, 0.60, 320, 32768)
-TIER5_DEFAULTS = (0.96, 0.97, 0.92, 0.59, 0.79, 480, 8192)
-TIER6_DEFAULTS = (0.97, 0.95, 0.94, 0.30, 1.20, 600, 1000000)
+TIER1_DEFAULTS = (0.82, 0.78, 0.78, 0.075, 0.30, 300, 1048576)
+TIER2_DEFAULTS = (0.84, 0.80, 0.82, 0.075, 0.30, 200, 131072)
+TIER3_DEFAULTS = (0.88, 0.85, 0.86, 0.15, 0.60, 450, 1048576)
+TIER4_DEFAULTS = (0.92, 0.88, 0.96, 0.80, 4.00, 320, 131072)
+TIER5_DEFAULTS = (0.96, 0.97, 0.92, 0.15, 0.60, 480, 131072)
+TIER6_DEFAULTS = (0.98, 0.96, 0.95, 1.25, 5.00, 800, 2097152)
 CUSTOM_DEFAULTS = (0.85, 0.80, 0.80, 0.10, 0.20, 400, 32768)
 
 
@@ -168,7 +170,7 @@ def _build_model(
 
 
 def _build_demo_models() -> List[ModelSpec]:
-    """Build standard offline simulation models."""
+    """Build standard offline simulation models with official provider pricing and context limits."""
     return [
         ModelSpec(
             model_id="demo-analyzer",
@@ -183,13 +185,13 @@ def _build_demo_models() -> List[ModelSpec]:
             quality=0.70,
             reasoning=0.60,
             coding=0.60,
-            context_window=32768,
+            context_window=1048576,
             tier="analyzer",
             demo_mode=True,
         ),
         ModelSpec(
             model_id="demo-tier_1",
-            name="Demo Tier 1 - Fast (Simulation)",
+            name="Demo Tier 1 - Fast (Simulation - Gemini 3.5 Flash-Lite)",
             provider="mock",
             endpoint_model="demo-tier_1",
             api_key="",
@@ -200,30 +202,30 @@ def _build_demo_models() -> List[ModelSpec]:
             quality=0.80,
             reasoning=0.75,
             coding=0.75,
-            context_window=32768,
+            context_window=1048576,
             tier="tier_1",
             demo_mode=True,
         ),
         ModelSpec(
             model_id="demo-tier_2",
-            name="Demo Tier 2 - Fast General (Simulation)",
+            name="Demo Tier 2 - Fast General (Simulation - Groq GPT-OSS 20B)",
             provider="mock",
             endpoint_model="demo-tier_2",
             api_key="",
             base_url="",
-            input_price_per_mtok=0.10,
-            output_price_per_mtok=0.20,
+            input_price_per_mtok=0.075,
+            output_price_per_mtok=0.30,
             expected_latency_ms=200,
             quality=0.84,
             reasoning=0.80,
             coding=0.82,
-            context_window=8192,
+            context_window=131072,
             tier="tier_2",
             demo_mode=True,
         ),
         ModelSpec(
             model_id="demo-tier_3",
-            name="Demo Tier 3 - Balanced (Simulation)",
+            name="Demo Tier 3 - Balanced (Simulation - Gemini 3.6 Flash)",
             provider="mock",
             endpoint_model="demo-tier_3",
             api_key="",
@@ -234,47 +236,47 @@ def _build_demo_models() -> List[ModelSpec]:
             quality=0.85,
             reasoning=0.82,
             coding=0.84,
-            context_window=32768,
+            context_window=1048576,
             tier="tier_3",
             demo_mode=True,
         ),
         ModelSpec(
             model_id="demo-tier_4",
-            name="Demo Tier 4 - Coding (Simulation)",
+            name="Demo Tier 4 - Coding (Simulation - Groq Qwen3.8 27B)",
             provider="mock",
             endpoint_model="demo-tier_4",
             api_key="",
             base_url="",
-            input_price_per_mtok=0.20,
-            output_price_per_mtok=0.60,
+            input_price_per_mtok=0.80,
+            output_price_per_mtok=4.00,
             expected_latency_ms=350,
             quality=0.92,
             reasoning=0.88,
             coding=0.96,
-            context_window=32768,
+            context_window=131072,
             tier="tier_4",
             demo_mode=True,
         ),
         ModelSpec(
             model_id="demo-tier_5",
-            name="Demo Tier 5 - Reasoning (Simulation)",
+            name="Demo Tier 5 - Reasoning (Simulation - Groq GPT-OSS 120B)",
             provider="mock",
             endpoint_model="demo-tier_5",
             api_key="",
             base_url="",
-            input_price_per_mtok=0.59,
-            output_price_per_mtok=0.79,
-            expected_latency_ms=500,
+            input_price_per_mtok=0.15,
+            output_price_per_mtok=0.60,
+            expected_latency_ms=480,
             quality=0.95,
             reasoning=0.97,
             coding=0.92,
-            context_window=32768,
+            context_window=131072,
             tier="tier_5",
             demo_mode=True,
         ),
         ModelSpec(
             model_id="demo-tier_6",
-            name="Demo Tier 6 - High Capability (Simulation)",
+            name="Demo Tier 6 - High Capability (Simulation - Gemini 2.5 Pro)",
             provider="mock",
             endpoint_model="demo-tier_6",
             api_key="",
@@ -285,7 +287,7 @@ def _build_demo_models() -> List[ModelSpec]:
             quality=0.98,
             reasoning=0.96,
             coding=0.95,
-            context_window=64000,
+            context_window=2097152,
             tier="tier_6",
             demo_mode=True,
         ),

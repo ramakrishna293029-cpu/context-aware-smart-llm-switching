@@ -915,7 +915,7 @@ function resetPipelineRibbon() {
     const stateEl = $("pnode-analyzer-state");
     if (stateEl) stateEl.textContent = "Online Bandit";
   }
-  $$(".rnode-tier").forEach(c => {
+  $$(".rnode-tier, .drawer-tier-spec").forEach(c => {
     c.classList.remove("active-tier", "escalated-tier");
   });
   const dot = $("pipeline-status-dot");
@@ -968,11 +968,13 @@ function updatePipelineAnalyzerResult(info) {
 }
 
 function updatePipelineRouting(route) {
-  $$(".rnode-tier").forEach(c => c.classList.remove("active-tier"));
+  $$(".rnode-tier, .drawer-tier-spec").forEach(c => c.classList.remove("active-tier"));
   const tierKey = normalizeTierKey(route.target_tier);
   if (tierKey) {
     const card = $(`pnode-${tierKey}`);
     if (card) card.classList.add("active-tier");
+    const drawerCard = $(`dnode-${tierKey}`);
+    if (drawerCard) drawerCard.classList.add("active-tier");
   }
   const dot = $("pipeline-status-dot");
   if (dot) dot.className = "status-indicator-dot active";
@@ -986,11 +988,16 @@ function updatePipelineDone(outcome) {
   const isEscalated = Boolean(outcome.escalation_used || outcome.escalated);
   const servedTier = normalizeTierKey(outcome.escalated_tier || outcome.model?.tier || outcome.original_tier || "tier_1");
 
-  $$(".rnode-tier").forEach(c => c.classList.remove("active-tier", "escalated-tier"));
+  $$(".rnode-tier, .drawer-tier-spec").forEach(c => c.classList.remove("active-tier", "escalated-tier"));
   const card = $(`pnode-${servedTier}`);
   if (card) {
     card.classList.add("active-tier");
     if (isEscalated) card.classList.add("escalated-tier");
+  }
+  const drawerCard = $(`dnode-${servedTier}`);
+  if (drawerCard) {
+    drawerCard.classList.add("active-tier");
+    if (isEscalated) drawerCard.classList.add("escalated-tier");
   }
 
   if (isEscalated) {
@@ -1027,6 +1034,7 @@ function renderActiveSessionMessages() {
   updateContextCounter();
 
   if (!active || active.messages.length === 0) {
+    resetPipelineRibbon();
     container.innerHTML = `
       <div class="welcome-hero hud-welcome-hero" id="welcome-hero">
         <div class="welcome-eyebrow-badge hud-eyebrow">
@@ -1139,6 +1147,23 @@ function renderActiveSessionMessages() {
   });
 
   smoothScrollToBottom(container);
+
+  // Sync topology ribbon with active session's latest model tier
+  const lastAssistant = [...active.messages].reverse().find(m => m.role === "assistant");
+  if (lastAssistant && lastAssistant.meta) {
+    const tier = lastAssistant.meta.model?.tier || lastAssistant.meta.target_tier || lastAssistant.meta.selected_model?.tier;
+    if (tier) {
+      updatePipelineDone({
+        model: lastAssistant.meta.model || { tier },
+        target_tier: tier,
+        latency_ms: lastAssistant.meta.latency_ms,
+        total_latency_ms: lastAssistant.meta.total_latency_ms,
+        total_cost_usd: lastAssistant.meta.cost_usd || lastAssistant.meta.total_cost_usd,
+      });
+    }
+  } else {
+    resetPipelineRibbon();
+  }
 }
 
 function updateContextCounter() {

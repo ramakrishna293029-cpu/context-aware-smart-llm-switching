@@ -12,8 +12,10 @@ System Architecture:
 """
 
 import asyncio
+from contextlib import asynccontextmanager
 import json
 import logging
+import os
 import threading
 import time
 from collections import defaultdict
@@ -80,13 +82,31 @@ from .tracker import estimate_cost_usd, tracker
 
 STATIC_DIR = Path(settings.static_dir)
 
+logger = logging.getLogger("smart-llm-router")
+logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
+
+
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    # Startup: Lifespan resource loading and pre-warm
+    try:
+        feature_extractor.extract("warm-up query for linucb feature extractor")
+    except Exception as e:
+        logger.warning(f"Feature extractor startup warm-up: {e}")
+    yield
+    # Shutdown: gracefully flush telemetry write queue to SQLite
+    try:
+        tracker.flush_sync()
+    except Exception as e:
+        logger.warning(f"Telemetry graceful flush on shutdown: {e}")
+
+
 app = FastAPI(
     title="Context-Aware Smart LLM Router",
     version="3.0.0",
     description="Context-Aware Smart LLM Switching: Gemini 3.1 Flash-Lite Analyzer + 6 Response Model Tiers",
+    lifespan=lifespan,
 )
-logger = logging.getLogger("smart-llm-router")
-logging.basicConfig(level=logging.INFO, format="%(asctime)s [%(levelname)s] %(name)s: %(message)s")
 
 # Register CORS Middleware
 if settings.cors_origins:
@@ -121,6 +141,32 @@ async def add_security_headers(request: Request, call_next):
     )
     return response
 
+
+# Timing Middleware (Server-Timing header, debug-only, behind ENABLE_SERVER_TIMING env flag, off by default)
+@app.middleware("http")
+async def add_server_timing_header(request: Request, call_next):
+    enabled = (
+        os.environ.get("ENABLE_SERVER_TIMING", "").strip().lower() in ("1", "true", "yes")
+        or getattr(settings, "enable_server_timing", False)
+    )
+    if not enabled:
+        return await call_next(request)
+
+    t_start = time.perf_counter()
+    response = await call_next(request)
+    total_ms = (time.perf_counter() - t_start) * 1000.0
+
+    stages = getattr(request.state, "stage_timings", {})
+    timing_parts = []
+    for stage_name, dur_ms in stages.items():
+        timing_parts.append(f"{stage_name};dur={dur_ms:.2f}")
+    if "total" not in stages:
+        timing_parts.append(f"app;dur={total_ms:.2f}")
+
+    if timing_parts:
+        response.headers["Server-Timing"] = ", ".join(timing_parts)
+    return response
+
 # Register Adapters in Factory
 gemini_adapter = GeminiAdapter()
 openai_adapter = OpenAICompatibleAdapter("openai")
@@ -144,14 +190,14 @@ async def startup_event():
         linucb_router.load_state()
     except Exception as exc:
         logger.warning(f"Could not load LinUCB state: {exc}")
-    total_pulls = sum(a.pull_count for a in linucb_router.arms.values())
-    if total_pulls == 0:
-        logger.info("Initializing LinUCB router with warm-start priors across core tiers...")
-        linucb_router.warm_start_defaults()
-        try:
-            linucb_router.save_state()
-        except Exception as exc:
-            logger.warning(f"Could not persist initial warm-start state: {exc}")
+    try:
+        active_models = default_registry.available()
+        # Ensure any newly registered or unpulled arm gets canonical domain priors
+        linucb_router.warm_start_defaults(active_models=active_models)
+        linucb_router.save_state()
+        logger.info("LinUCB router verified: all active core tiers seeded with domain priors.")
+    except Exception as exc:
+        logger.warning(f"Could not verify or persist warm-start state: {exc}")
 
 @app.on_event("shutdown")
 async def shutdown_event():
@@ -182,12 +228,19 @@ def _check_rate_limit(request: Optional[Request] = None):
     """Enforces client IP rate limit."""
     if request is None:
         return
-    client_ip = (request.client.host if request.client else "testclient") or "testclient"
+    max_rate = int(os.environ.get("RATE_LIMIT_MAX_PER_MINUTE", str(_RATE_MAX)))
+    if max_rate <= 0:
+        return
+    client_ip = (
+        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+        or (request.client.host if request.client else "testclient")
+        or "testclient"
+    )
     now = time.monotonic()
     with _rate_hits_lock:
         hits = _rate_hits[client_ip]
         _rate_hits[client_ip] = [t for t in hits if now - t < _RATE_WINDOW]
-        if len(_rate_hits[client_ip]) >= _RATE_MAX:
+        if len(_rate_hits[client_ip]) >= max_rate:
             raise HTTPException(status_code=429, detail="Rate limit exceeded. Please slow down.")
         _rate_hits[client_ip].append(now)
 
@@ -533,11 +586,14 @@ async def route_preview(
         )
 
     # 4. LinUCB Contextual Router
+    an_dec = _get_local_decision(prompt_query, history=prompt_history, available=available)
     decision = linucb_router.route(
         x_t,
         eligible_set.eligible_models,
         alpha=alpha_override,
         strategy=strategy,
+        task_type=an_dec.task_type,
+        complexity=an_dec.complexity,
     )
 
     scores_dict = {

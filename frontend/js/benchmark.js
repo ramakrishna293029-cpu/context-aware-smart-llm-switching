@@ -218,7 +218,7 @@ async function runBenchmarkSuite(options = {}) {
         <tr class="bm-row-error">
           <td colspan="7" class="empty-state">
             <span class="bm-empty-icon">⚠️</span>
-            <strong style="color:var(--signal-red, #FF453A);">Benchmark execution failed</strong><br>
+            <strong style="color:#A1A1AA;">Benchmark execution failed</strong><br>
             <span style="font-size:12px;color:var(--text-muted);">${safeEscape(err.message)}</span>
           </td>
         </tr>
@@ -352,7 +352,7 @@ function renderBenchmarkMatrix(items) {
         <td class="col-query">
           <span class="bm-query-title">${safeEscape(item.query)}</span>
           <span class="bm-complexity-badge">${safeEscape(complexity)}</span>
-          ${hasError ? `<span class="bm-domain-badge" style="color:var(--signal-red,#FF453A);margin-left:4px;">ERROR</span>` : ""}
+          ${hasError ? `<span class="bm-domain-badge" style="color:#A1A1AA;margin-left:4px;">ERROR</span>` : ""}
         </td>
         <td class="col-b1">
           <span class="bm-model-pill b1-model">${safeEscape(item.baseline1_model || "Tier 6 Gemini 3.8 Flash")}</span>

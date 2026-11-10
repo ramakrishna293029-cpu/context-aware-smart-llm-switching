@@ -1,10 +1,12 @@
 """Performance Tracker: SQLite persistence for requests, telemetry, and metrics."""
 
+from collections import OrderedDict
 import json
+from pathlib import Path
+import queue
 import sqlite3
 import threading
 import time
-from pathlib import Path
 from typing import Dict, List, Optional
 
 from .config import settings
@@ -58,6 +60,8 @@ CREATE TABLE IF NOT EXISTS requests (
 CREATE INDEX IF NOT EXISTS idx_requests_time ON requests(timestamp);
 CREATE INDEX IF NOT EXISTS idx_requests_model ON requests(selected_model);
 CREATE INDEX IF NOT EXISTS idx_requests_mode ON requests(answer_mode);
+CREATE INDEX IF NOT EXISTS idx_requests_strategy ON requests(strategy);
+CREATE INDEX IF NOT EXISTS idx_requests_time_model ON requests(timestamp, selected_model);
 
 CREATE TABLE IF NOT EXISTS benchmarks (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -105,12 +109,136 @@ class Tracker:
         self._stats_cache: Optional[dict] = None
         self._stats_cache_at: float = 0.0
         self._stats_cache_ttl: float = 5.0
+        # In-memory budget status cache (15s TTL) for sub-microsecond pre-request checks.
+        self._budget_cache: Optional[dict] = None
+        self._budget_cache_at: float = 0.0
+        self._budget_cache_ttl: float = 15.0
         # EWMA latency profile: model_id -> (ewma_latency_ms, sample_count).
         self._ewma: Dict[str, tuple] = {}
         self._ewma_alpha: float = 0.3
+
+        # High-performance async background queue & recent buffer for zero-overhead writes
+        self._write_queue: queue.Queue = queue.Queue()
+        self._recent_buffer: "OrderedDict[int, dict]" = OrderedDict()
+        self._recent_buffer_lock: threading.Lock = threading.Lock()
+        self._id_lock: threading.Lock = threading.Lock()
+        self._stop_event: threading.Event = threading.Event()
+
         if str(db_path) != ":memory:":
             self._db_path.parent.mkdir(parents=True, exist_ok=True)
         self._init_db()
+
+        with self._lock, self._connect() as conn:
+            row = conn.execute("SELECT COALESCE(MAX(id), 0) FROM requests").fetchone()
+            self._next_id: int = int(row[0]) if row else 0
+
+        # Start background worker daemon
+        self._worker_thread = threading.Thread(
+            target=self._queue_worker, daemon=True, name="TrackerWriteWorker"
+        )
+        self._worker_thread.start()
+
+    def _queue_worker(self) -> None:
+        while not self._stop_event.is_set():
+            batch = []
+            try:
+                item = self._write_queue.get(timeout=0.5)
+                batch.append(item)
+                while len(batch) < 50:
+                    try:
+                        batch.append(self._write_queue.get_nowait())
+                    except queue.Empty:
+                        break
+            except queue.Empty:
+                continue
+
+            if batch:
+                try:
+                    self._persist_batch(batch)
+                except Exception:
+                    pass
+                finally:
+                    for _ in batch:
+                        self._write_queue.task_done()
+
+    def _persist_batch(self, batch: List[dict]) -> None:
+        if not batch:
+            return
+        with self._lock, self._connect() as conn:
+            insert_sql = """
+                INSERT INTO requests (
+                    id, timestamp, query, task_type, complexity, complexity_score,
+                    answer_mode, analyzer_provider, analyzer_model, analyzer_latency_ms,
+                    analyzer_input_tokens, analyzer_output_tokens, analyzer_cost,
+                    target_tier, target_provider, selected_model, selected_provider,
+                    routing_reason, context_relevant, input_tokens, output_tokens,
+                    reasoning_tokens, total_tokens, latency_ms, total_latency_ms, ttft_ms,
+                    estimated_cost, baseline_cost, savings_usd, savings_percent, success,
+                    error, fallback_used, fallback_reason, escalation_used, escalation_reason,
+                    original_tier, escalated_tier, required_capability,
+                    strategy, candidates_json
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+            """
+            rows = [item["row_tuple"] for item in batch]
+            conn.executemany(insert_sql, rows)
+
+            # Aggregate daily spend updates
+            spend_by_day: Dict[str, List[float]] = {}
+            for item in batch:
+                day = item["day_key"]
+                cost = item["spend"]
+                if day not in spend_by_day:
+                    spend_by_day[day] = [0.0, 0.0]
+                spend_by_day[day][0] += 1.0
+                spend_by_day[day][1] += cost
+
+            for day, (req_count, spend_amt) in spend_by_day.items():
+                conn.execute(
+                    """
+                    INSERT INTO daily_spend (day, requests, spend_usd)
+                    VALUES (?, ?, ?)
+                    ON CONFLICT(day) DO UPDATE SET
+                        requests = requests + excluded.requests,
+                        spend_usd = spend_usd + excluded.spend_usd
+                    """,
+                    (day, int(req_count), spend_amt),
+                )
+
+            # Update model_latency_profiles for any models in batch
+            now_ts = time.time()
+            for item in batch:
+                m_id = item["selected_model"]
+                if m_id and m_id in self._ewma:
+                    conn.execute(
+                        """
+                        INSERT INTO model_latency_profiles (model_id, ewma_latency_ms, sample_count, last_updated)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(model_id) DO UPDATE SET
+                            ewma_latency_ms = excluded.ewma_latency_ms,
+                            sample_count = excluded.sample_count,
+                            last_updated = excluded.last_updated
+                        """,
+                        (m_id, self._ewma[m_id][0], self._ewma[m_id][1], now_ts),
+                    )
+            conn.commit()
+            self._invalidate_stats_cache()
+
+    def flush_sync(self, timeout: float = 5.0) -> None:
+        """Synchronously flushes all pending requests in the write queue to SQLite."""
+        items = []
+        while True:
+            try:
+                items.append(self._write_queue.get_nowait())
+            except queue.Empty:
+                break
+        if items:
+            try:
+                self._persist_batch(items)
+            except Exception:
+                pass
+            finally:
+                for _ in items:
+                    self._write_queue.task_done()
 
     def _connect(self) -> sqlite3.Connection:
         if str(self._db_path) == ":memory:":
@@ -118,11 +246,15 @@ class Tracker:
                 self._memory_conn = sqlite3.connect(":memory:", check_same_thread=False)
                 self._memory_conn.row_factory = sqlite3.Row
             return self._memory_conn
-        conn = sqlite3.connect(self._db_path, check_same_thread=False)
+        conn = sqlite3.connect(self._db_path, check_same_thread=False, timeout=30.0)
         conn.row_factory = sqlite3.Row
         try:
             conn.execute("PRAGMA journal_mode=WAL;")
             conn.execute("PRAGMA synchronous=NORMAL;")
+            conn.execute("PRAGMA busy_timeout=30000;")
+            conn.execute("PRAGMA temp_store=MEMORY;")
+            conn.execute("PRAGMA cache_size=-64000;")
+            conn.execute("PRAGMA mmap_size=268435456;")
         except Exception:
             pass
         return conn
@@ -212,12 +344,15 @@ class Tracker:
 
     def clean_dummy_data(self) -> None:
         """Purges old dummy records from database so only real transactions exist."""
+        self.flush_sync()
         with self._lock, self._connect() as conn:
             conn.execute("DELETE FROM requests")
             conn.execute("DELETE FROM benchmarks")
             conn.execute("DELETE FROM daily_spend")
             conn.execute("DELETE FROM model_latency_profiles")
             conn.commit()
+        with self._recent_buffer_lock:
+            self._recent_buffer.clear()
         self._ewma.clear()
         self._invalidate_stats_cache()
 
@@ -279,82 +414,114 @@ class Tracker:
 
         measured_ms = total_latency_ms if total_latency_ms else latency_ms
 
-        with self._lock, self._connect() as conn:
+        with self._id_lock:
+            self._next_id += 1
+            allocated_id = self._next_id
+
+        # Update EWMA immediately in-memory under lock
+        with self._lock:
             if success and selected_model and measured_ms:
                 prev = self._ewma.get(selected_model)
                 if prev and prev[1] > 0:
                     self._ewma[selected_model] = (prev[0] + self._ewma_alpha * (measured_ms - prev[0]), prev[1] + 1)
                 else:
                     self._ewma[selected_model] = (measured_ms, 1)
-            cur = conn.execute(
-                """
-                INSERT INTO requests (
-                    timestamp, query, task_type, complexity, complexity_score,
-                    answer_mode, analyzer_provider, analyzer_model, analyzer_latency_ms,
-                    analyzer_input_tokens, analyzer_output_tokens, analyzer_cost,
-                    target_tier, target_provider, selected_model, selected_provider,
-                    routing_reason, context_relevant, input_tokens, output_tokens,
-                    reasoning_tokens, total_tokens, latency_ms, total_latency_ms, ttft_ms,
-                    estimated_cost, baseline_cost, savings_usd, savings_percent, success,
-                    error, fallback_used, fallback_reason, escalation_used, escalation_reason,
-                    original_tier, escalated_tier, required_capability,
-                    strategy, candidates_json
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
-                """,
-                (
-                    time.time(), query, task_type, complexity, complexity_score,
-                    answer_mode, analyzer_provider, analyzer_model, analyzer_latency_ms,
-                    analyzer_input_tokens, analyzer_output_tokens, eff_analyzer_cost,
-                    target_tier, target_provider, selected_model, selected_provider,
-                    routing_reason, int(context_relevant), input_tokens, output_tokens,
-                    reasoning_tokens or 0, total_tokens, latency_ms, total_latency_ms, ttft_ms,
-                    eff_estimated_cost, baseline_cost, savings_usd, savings_percent, int(success),
-                    error, int(fallback_used), fallback_reason, int(escalation_used), escalation_reason,
-                    original_tier, escalated_tier, required_capability,
-                    strategy, candidates_json,
-                ),
-            )
-            conn.commit()
-            day_key = time.strftime("%Y-%m-%d", time.localtime(time.time()))
-            conn.execute(
-                """
-                INSERT INTO daily_spend (day, requests, spend_usd)
-                VALUES (?, 1, ?)
-                ON CONFLICT(day) DO UPDATE SET
-                    requests = requests + 1,
-                    spend_usd = spend_usd + excluded.spend_usd
-                """,
-                (day_key, (eff_estimated_cost or 0.0) + (eff_analyzer_cost or 0.0)),
-            )
-            if selected_model in self._ewma:
-                conn.execute(
-                    """
-                    INSERT INTO model_latency_profiles (model_id, ewma_latency_ms, sample_count, last_updated)
-                    VALUES (?, ?, ?, ?)
-                    ON CONFLICT(model_id) DO UPDATE SET
-                        ewma_latency_ms = excluded.ewma_latency_ms,
-                        sample_count = excluded.sample_count,
-                        last_updated = excluded.last_updated
-                    """,
-                    (selected_model, self._ewma[selected_model][0], self._ewma[selected_model][1], time.time()),
-                )
-            conn.commit()
-            self._invalidate_stats_cache()
-            return cur.lastrowid
+
+        now_ts = time.time()
+        day_key = time.strftime("%Y-%m-%d", time.localtime(now_ts))
+        spend_val = (eff_estimated_cost or 0.0) + (eff_analyzer_cost or 0.0)
+
+        row_tuple = (
+            allocated_id, now_ts, query, task_type, complexity, complexity_score,
+            answer_mode, analyzer_provider, analyzer_model, analyzer_latency_ms,
+            analyzer_input_tokens, analyzer_output_tokens, eff_analyzer_cost,
+            target_tier, target_provider, selected_model, selected_provider,
+            routing_reason, int(context_relevant), input_tokens, output_tokens,
+            reasoning_tokens or 0, total_tokens, latency_ms, total_latency_ms, ttft_ms,
+            eff_estimated_cost, baseline_cost, savings_usd, savings_percent, int(success),
+            error, int(fallback_used), fallback_reason, int(escalation_used), escalation_reason,
+            original_tier, escalated_tier, required_capability,
+            strategy, candidates_json,
+        )
+
+        item = {
+            "id": allocated_id,
+            "row_tuple": row_tuple,
+            "day_key": day_key,
+            "spend": spend_val,
+            "selected_model": selected_model,
+        }
+
+        with self._recent_buffer_lock:
+            self._recent_buffer[allocated_id] = {
+                "id": allocated_id,
+                "timestamp": now_ts,
+                "query": query,
+                "task_type": task_type,
+                "complexity": complexity,
+                "complexity_score": complexity_score,
+                "answer_mode": answer_mode,
+                "analyzer_provider": analyzer_provider,
+                "analyzer_model": analyzer_model,
+                "analyzer_latency_ms": analyzer_latency_ms,
+                "analyzer_input_tokens": analyzer_input_tokens,
+                "analyzer_output_tokens": analyzer_output_tokens,
+                "analyzer_cost": eff_analyzer_cost,
+                "target_tier": target_tier,
+                "target_provider": target_provider,
+                "selected_model": selected_model,
+                "selected_provider": selected_provider,
+                "routing_reason": routing_reason,
+                "context_relevant": int(context_relevant),
+                "input_tokens": input_tokens,
+                "output_tokens": output_tokens,
+                "reasoning_tokens": reasoning_tokens or 0,
+                "total_tokens": total_tokens,
+                "latency_ms": latency_ms,
+                "total_latency_ms": total_latency_ms,
+                "ttft_ms": ttft_ms,
+                "estimated_cost": eff_estimated_cost,
+                "baseline_cost": baseline_cost,
+                "savings_usd": savings_usd,
+                "savings_percent": savings_percent,
+                "success": int(success),
+                "error": error,
+                "fallback_used": int(fallback_used),
+                "fallback_reason": fallback_reason,
+                "escalation_used": int(escalation_used),
+                "escalation_reason": escalation_reason,
+                "original_tier": original_tier,
+                "escalated_tier": escalated_tier,
+                "required_capability": required_capability,
+                "strategy": strategy,
+                "candidates_json": candidates_json,
+                "feedback": None,
+            }
+            while len(self._recent_buffer) > 200:
+                self._recent_buffer.popitem(last=False)
+
+        self._write_queue.put(item)
+        self._invalidate_stats_cache()
+        return allocated_id
 
     def record_feedback(self, request_id: int, rating: int) -> bool:
+        self.flush_sync()
         with self._lock, self._connect() as conn:
             cur = conn.execute(
                 "UPDATE requests SET feedback=? WHERE id=?",
                 (rating, request_id),
             )
             conn.commit()
+        with self._recent_buffer_lock:
+            if request_id in self._recent_buffer:
+                self._recent_buffer[request_id]["feedback"] = rating
         self._invalidate_stats_cache()
         return cur.rowcount > 0
 
     def get_feedback_modifiers(self) -> Dict[str, float]:
         """Calculates dynamic reliability multipliers per model from user ratings."""
         try:
+            self.flush_sync()
             with self._lock, self._connect() as conn:
                 rows = conn.execute(
                     """
@@ -386,8 +553,11 @@ class Tracker:
     def _invalidate_stats_cache(self) -> None:
         self._stats_cache = None
         self._stats_cache_at = 0.0
+        self._budget_cache = None
+        self._budget_cache_at = 0.0
 
     def recent_requests(self, limit: int = 20) -> List[HistoryRow]:
+        self.flush_sync()
         with self._lock, self._connect() as conn:
             rows = conn.execute(
                 "SELECT * FROM requests ORDER BY timestamp DESC LIMIT ?", (limit,)
@@ -399,6 +569,26 @@ class Tracker:
         return self.recent_requests(limit=limit)
 
     def request_detail(self, request_id: int) -> Optional[dict]:
+        with self._recent_buffer_lock:
+            cached = self._recent_buffer.get(request_id)
+        if cached:
+            out = dict(cached)
+            out["timestamp_fmt"] = time.strftime("%Y-%m-%d %H:%M:%S", time.localtime(cached["timestamp"]))
+            out["routed_model"] = out.get("selected_model")
+            tot_cost = (out.get("estimated_cost") or 0.0) + (out.get("analyzer_cost") or 0.0)
+            out["total_cost_usd"] = tot_cost
+            out["prompt_tokens"] = out.get("input_tokens") or 0
+            out["completion_tokens"] = out.get("output_tokens") or 0
+            if cached.get("candidates_json"):
+                try:
+                    out["candidates"] = json.loads(cached["candidates_json"])
+                except Exception:
+                    out["candidates"] = []
+            else:
+                out["candidates"] = []
+            return out
+
+        self.flush_sync()
         with self._lock, self._connect() as conn:
             row = conn.execute("SELECT * FROM requests WHERE id=?", (request_id,)).fetchone()
         if not row:
@@ -424,6 +614,10 @@ class Tracker:
         return self.request_detail(request_id)
 
     def budget_status(self) -> dict:
+        now_mono = time.monotonic()
+        if self._budget_cache is not None and (now_mono - self._budget_cache_at) < self._budget_cache_ttl:
+            return self._budget_cache
+
         now = time.time()
         month_ago = time.strftime("%Y-%m-%d", time.localtime(now - (86400 * 30)))
         today = time.strftime("%Y-%m-%d", time.localtime(now))
@@ -450,12 +644,15 @@ class Tracker:
                     "SELECT COALESCE(SUM(COALESCE(estimated_cost,0) + COALESCE(analyzer_cost,0)), 0) AS s FROM requests WHERE timestamp >= ? AND success=1",
                     (month_start,),
                 ).fetchone()["s"]
-        return {
+        res = {
             "day_spend": day_spend,
             "month_spend": month_spend,
             "daily_budget_usd": getattr(settings, "daily_budget_usd", 50.0),
             "monthly_budget_usd": getattr(settings, "monthly_budget_usd", 500.0),
         }
+        self._budget_cache = res
+        self._budget_cache_at = now_mono
+        return res
 
     def record_benchmark(self, benchmark_data: dict) -> int:
         with self._lock, self._connect() as conn:
@@ -494,6 +691,7 @@ class Tracker:
         return out
 
     def _dashboard_stats_uncached(self) -> dict:
+        self.flush_sync()
         with self._lock, self._connect() as conn:
             totals = conn.execute(
                 """

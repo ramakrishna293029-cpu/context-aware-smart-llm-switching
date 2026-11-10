@@ -80,7 +80,7 @@ TASK_GROUPS: Dict[str, List[str]] = {
 # Greetings patterns
 GREETING_PATTERNS = [
     r"^(?:hi+|hello+|hey+|heyy+|high|greetings|howdy|sup|yo+|good\s+morning|good\s+afternoon|good\s+evening|good\s+day|thanks|thank\s+you|thx|ty|bye|goodbye)(?:[\s!.,?]*)$",
-    r"^(?:hi+|hello+|hey+|high)\s+(?:there|ai|bot|assistant|friend)(?:[\s!.,?]*)$",
+    r"^(?:hi+|hello+|hey+|high)[,\s]+(?:there|ai|bot|assistant|friend)(?:[\s!.,?]*)$",
     r"^who are you(?:[\s!.,?]*)$",
     r"^what can you do(?:[\s!.,?]*)$",
     r"^how are you(?:[\s!.,?]*)$",
@@ -88,17 +88,17 @@ GREETING_PATTERNS = [
 ]
 
 IDENTITY_PATTERN = re.compile(
-    r"^(?:(?:hi+|hello+|hey+|tell me)\s+)?(?:who are you|whats your name|what is your name|who made you|who created you)(?:[\s?!.]*)$",
+    r"^(?:(?:hi+|hello+|hey+|tell me)[,\s]+)?(?:who are you|whats your name|what is your name|who made you|who created you)(?:[\s?!.]*)$",
     re.IGNORECASE,
 )
 
 CHECKIN_PATTERN = re.compile(
-    r"^(?:(?:hi+|hello+|hey+|tell me)\s+)?(?:how are you(?:(?:\s+doing)?\s+today)?|how are you doing|how are you feeling|hows it going|how are things|are you feeling\s+(?:good|bad|well|fine))(?:[\s?!.]*)$",
+    r"^(?:(?:hi+|hello+|hey+|tell me)[,\s]+)?(?:how are you(?:(?:\s+doing)?\s+today)?|how are you doing|how are you feeling|hows it going|how are things|are you feeling\s+(?:good|bad|well|fine))(?:[\s?!.]*)$",
     re.IGNORECASE,
 )
 
 CAPABILITY_PATTERN = re.compile(
-    r"^(?:(?:hi+|hello+|hey+|tell me)\s+)?(?:what can you do|what are your capabilities|help|help me|how can you help(?: me)?)(?:[\s?!.]*)$",
+    r"^(?:(?:hi+|hello+|hey+|tell me)[,\s]+)?(?:what can you do|what are your capabilities|help|help me|how can you help(?: me)?)(?:[\s?!.]*)$",
     re.IGNORECASE,
 )
 

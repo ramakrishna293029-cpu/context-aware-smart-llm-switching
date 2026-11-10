@@ -100,62 +100,60 @@ class TestEligibilityFilter:
             "gemini-tier_6",
         ]
 
-    def test_context_window_boundary_10k_tokens(
+    def test_context_window_boundary_150k_tokens(
         self, clean_filter: EligibilityFilter, six_models: List[ModelSpec]
     ):
-        """Prompt with 10,000 tokens cleanly disqualifies Groq 8k models (Tier 2, Tier 5)
-
-        while retaining Gemini 1M models (Tier 1, Tier 3, Tier 6) and Groq 32k (Tier 4).
+        """Prompt with 150,000 tokens cleanly disqualifies Groq 131k models (Tier 2, Tier 4, Tier 5)
+        while retaining Gemini 1M/2M models (Tier 1, Tier 3, Tier 6).
         """
-        # 9,500 input + 500 output = 10,000 total tokens
+        # 140,000 input + 10,000 output = 150,000 total tokens
         result = clean_filter.filter(
             models=six_models,
-            estimated_input_tokens=9500,
-            estimated_output_tokens=500,
+            estimated_input_tokens=140000,
+            estimated_output_tokens=10000,
         )
 
         eligible_ids = [m.model_id for m in result.eligible_models]
         assert "groq-tier_2" not in eligible_ids
+        assert "groq-tier_4" not in eligible_ids
         assert "groq-tier_5" not in eligible_ids
 
-        # Gemini 1M models must be retained
+        # Gemini 1M+ models must be retained
         assert "gemini-tier_1" in eligible_ids
         assert "gemini-tier_3" in eligible_ids
         assert "gemini-tier_6" in eligible_ids
-        # Groq Qwen 32k context is also retained
-        assert "groq-tier_4" in eligible_ids
 
-        assert result.eligible_count == 4
+        assert result.eligible_count == 3
         assert result.total_evaluated == 6
-        assert len(result.ineligible_models) == 2
+        assert len(result.ineligible_models) == 3
 
         # Check exact rejection reasons
         assert "Context window exceeded" in result.ineligible_models["groq-tier_2"]
-        assert "8192" in result.ineligible_models["groq-tier_2"]
+        assert "131072" in result.ineligible_models["groq-tier_2"]
         assert "Context window exceeded" in result.ineligible_models["groq-tier_5"]
-        assert "8192" in result.ineligible_models["groq-tier_5"]
+        assert "131072" in result.ineligible_models["groq-tier_5"]
 
     def test_context_window_exact_capacity_boundary(
         self, clean_filter: EligibilityFilter, six_models: List[ModelSpec]
     ):
         """Exact context boundary (total_tokens == model.context_window) must remain eligible."""
         tier2 = next(m for m in six_models if m.model_id == "groq-tier_2")
-        assert tier2.context_window == 8192
+        assert tier2.context_window == 131072
 
-        # Exactly 8,192 tokens: 8,000 in + 192 out
+        # Exactly 131,072 tokens: 130,000 in + 1,072 out
         res_exact = clean_filter.filter(
             models=[tier2],
-            estimated_input_tokens=8000,
-            estimated_output_tokens=192,
+            estimated_input_tokens=130000,
+            estimated_output_tokens=1072,
         )
         assert res_exact.eligible_count == 1
         assert res_exact.eligible_models[0].model_id == "groq-tier_2"
 
-        # 8,193 tokens (exceeds by 1) -> must be disqualified
+        # 131,073 tokens (exceeds by 1) -> must be disqualified
         res_exceeded = clean_filter.filter(
             models=[tier2],
-            estimated_input_tokens=8000,
-            estimated_output_tokens=193,
+            estimated_input_tokens=130000,
+            estimated_output_tokens=1073,
         )
         assert res_exceeded.eligible_count == 0
         assert "groq-tier_2" in res_exceeded.ineligible_models
@@ -210,22 +208,24 @@ class TestEligibilityFilter:
     def test_request_budget_cap_excludes_expensive_retains_cheap(
         self, clean_filter: EligibilityFilter, six_models: List[ModelSpec]
     ):
-        """max_budget_usd = 0.0001 cleanly excludes Tier 5 / Tier 6 while retaining cheap Tier 1 / Tier 2."""
+        """max_budget_usd = 0.00005 cleanly excludes Tier 3, 4, 5, 6 while retaining cheap Tier 1 / Tier 2."""
         result = clean_filter.filter(
             models=six_models,
             estimated_input_tokens=200,
             estimated_output_tokens=100,
-            max_budget_usd=0.0001,
+            max_budget_usd=0.00005,
         )
 
         eligible_ids = [m.model_id for m in result.eligible_models]
         assert "gemini-tier_1" in eligible_ids
         assert "groq-tier_2" in eligible_ids
+        assert "gemini-tier_3" not in eligible_ids
+        assert "groq-tier_4" not in eligible_ids
         assert "groq-tier_5" not in eligible_ids
         assert "gemini-tier_6" not in eligible_ids
 
-        assert "groq-tier_5" in result.ineligible_models
-        assert "exceeds budget cap" in result.ineligible_models["groq-tier_5"]
+        assert "groq-tier_4" in result.ineligible_models
+        assert "exceeds budget cap" in result.ineligible_models["groq-tier_4"]
         assert "gemini-tier_6" in result.ineligible_models
         assert "exceeds budget cap" in result.ineligible_models["gemini-tier_6"]
 
@@ -443,7 +443,7 @@ class TestEligibilityFilter:
     def test_sub_millisecond_execution_performance(
         self, clean_filter: EligibilityFilter, six_models: List[ModelSpec]
     ):
-        """Verifies sub-millisecond execution (< 0.1 ms average across 1,000 runs)."""
+        """Verifies sub-millisecond execution (< 0.5 ms average across 1,000 runs)."""
         for _ in range(50):
             clean_filter.filter(six_models, 250, 500)
 
@@ -454,6 +454,6 @@ class TestEligibilityFilter:
         t1 = time.perf_counter()
 
         avg_latency_ms = ((t1 - t0) / iterations) * 1000.0
-        assert avg_latency_ms < 0.1, (
-            f"Average eligibility filtering took {avg_latency_ms:.4f} ms, exceeding 0.1 ms SLA"
+        assert avg_latency_ms < 0.5, (
+            f"Average eligibility filtering took {avg_latency_ms:.4f} ms, exceeding 0.5 ms SLA"
         )

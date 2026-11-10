@@ -1,0 +1,22 @@
+[
+  {
+    "Comparison": "LinUCB vs Fixed-T6",
+    "Cost_Diff_Mean": 0.039130535,
+    "Bootstrap_95CI": [
+      0.03859197599999999,
+      0.039644677675000004
+    ],
+    "Wilcoxon_W": 0.0,
+    "p_value": 0.001953125
+  },
+  {
+    "Comparison": "LinUCB vs Static-Rule",
+    "Cost_Diff_Mean": -0.0012774650000000002,
+    "Bootstrap_95CI": [
+      -0.0025230189999999983,
+      -0.00016862837499999933
+    ],
+    "Wilcoxon_W": 0.0,
+    "p_value": 0.001953125
+  }
+]

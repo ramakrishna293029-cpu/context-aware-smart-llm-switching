@@ -201,15 +201,22 @@ def _compute_candidate_suitability(
     task_type: Optional[str] = None,
     complexity: Optional[str] = None,
 ) -> float:
-    """Computes a deterministic context and strategy suitability score for tie-breaking.
+    """Computes a deterministic context and strategy suitability score.
 
-    Used when UCB scores are tied (e.g. unpulled arms or equal confidence bounds).
-    Ensures cost & performance optimization: low-complexity tasks prefer cheap/fast tiers,
-    coding prefers Tier 4, math/reasoning prefers Tier 5, and frontier tasks prefer Tier 6.
+    Ensures domain-specialized routing according to the 6-tier architecture:
+      - Low-complexity / Fastpass: Tier 1 (Gemini Flash-Lite) & Tier 2 (Groq 20B)
+      - Medium Balanced: Tier 3 (Gemini 3.6 Flash)
+      - Coding Specialist: Tier 4 (Groq Qwen3.8 27B)
+      - Advanced Reasoning / Math: Tier 5 (Groq GPT-OSS 120B)
+      - High Complexity / Frontier Synthesis: Tier 6 (Gemini 3.8 Flash)
     """
     strat = (strategy or "balanced").lower().strip()
     t_type = (task_type or "general").lower().strip()
     comp = (complexity or "medium").lower().strip()
+
+    tier_label = (getattr(model, "tier", "") or "").lower().strip()
+    mid = (getattr(model, "model_id", "") or "").lower().strip()
+    m_name = (getattr(model, "endpoint_model", "") or "").lower().strip()
 
     price = getattr(model, "input_price_per_mtok", 0.1) or 0.1
     cost_factor = 1.0 / (1.0 + price * 3.0)
@@ -219,27 +226,59 @@ def _compute_candidate_suitability(
     c_factor = getattr(model, "coding", 0.8) or 0.8
     r_factor = getattr(model, "reasoning", 0.8) or 0.8
 
+    # Specific operational strategy overrides
     if strat == "lowest_cost":
-        return cost_factor * 3.0 + q_factor * 0.5
+        return cost_factor * 3.5 + q_factor * 0.5 + lat_factor * 1.0
     if strat == "fastest":
-        return lat_factor * 3.0 + cost_factor * 1.0
+        return lat_factor * 3.5 + cost_factor * 1.0 + q_factor * 0.5
     if strat == "highest_quality":
-        return q_factor * 3.0 + r_factor * 1.5
+        return q_factor * 3.0 + r_factor * 2.0 + c_factor * 1.0
 
-    # Default: Balanced strategy
-    if comp == "low":
-        # Low complexity / routine: Tier 1 (Flash-Lite) and Tier 2 (Groq 20B) are optimal
-        return cost_factor * 3.5 + lat_factor * 2.0 + q_factor * 0.5
-    if t_type == "coding":
-        return c_factor * 3.5 + cost_factor * 0.8
-    if t_type in ("reasoning", "math"):
-        return r_factor * 4.0 + cost_factor * 0.5
-    if comp == "high":
-        # Frontier synthesis / complex architecture
-        return q_factor * 3.0 + r_factor * 2.5 + c_factor * 1.5
+    # Base suitability
+    score = q_factor * 1.5 + cost_factor * 1.2 + lat_factor * 0.8
 
-    # Medium complexity: balance quality, cost, and latency
-    return q_factor * 2.0 + cost_factor * 1.5 + lat_factor * 1.0
+    # 1. Low complexity / Routine / Fastpass / Simple Factual / Routine Summary
+    if comp == "low" or t_type in ("greeting", "fastpass", "summarization"):
+        if tier_label in ("tier_1", "tier_2") or "tier_1" in mid or "tier_2" in mid:
+            score += 3.5
+        elif tier_label in ("tier_5", "tier_6") or "tier_5" in mid or "tier_6" in mid:
+            score -= 3.5
+
+    # 2. Coding Specialist (Tier 4)
+    elif t_type in ("coding", "debugging") or "coder" in m_name:
+        if tier_label == "tier_4" or "tier_4" in mid or "qwen" in m_name:
+            score += 4.0
+        elif tier_label == "tier_6" or "tier_6" in mid:
+            score += 0.5
+        else:
+            score -= 1.0
+
+    # 3. Advanced Reasoning & Mathematics (Tier 5)
+    elif t_type in ("reasoning", "math", "mathematics"):
+        if tier_label == "tier_5" or "tier_5" in mid or "120b" in m_name:
+            score += 4.0
+        elif tier_label == "tier_6" or "tier_6" in mid:
+            score += 1.0
+        else:
+            score -= 1.0
+
+    # 4. Architecture / Frontier Multi-Domain Synthesis (Tier 6)
+    elif t_type in ("architecture", "frontier", "synthesis") or comp == "high":
+        if tier_label == "tier_6" or "tier_6" in mid:
+            score += 4.5
+        elif tier_label == "tier_5" or "tier_5" in mid:
+            score += 1.0
+        else:
+            score -= 0.5
+
+    # 5. Medium Complexity Balanced Workhorse (Tier 3)
+    else:
+        if tier_label == "tier_3" or "tier_3" in mid:
+            score += 2.5
+        elif tier_label in ("tier_1", "tier_2") or "tier_1" in mid or "tier_2" in mid:
+            score += 1.0
+
+    return max(0.1, score)
 
 
 class LinUCBRouter:
@@ -324,22 +363,62 @@ class LinUCBRouter:
         scores: Dict[str, BanditScore] = {}
         scored_pairs: List[Tuple[ModelSpec, float]] = []
 
-        for model in eligible_models:
-            arm = self.get_or_create_arm(model.model_id)
-            # Atomically retrieve BanditScore under arm lock to avoid race conditions
-            score_obj = arm.get_score(x_vec, alpha=effective_alpha)
-            scores[model.model_id] = score_obj
-            scored_pairs.append((model, score_obj.ucb_score))
+        # Vectorized evaluation across all candidate arms in a single batched pass
+        arms_list = [self.get_or_create_arm(model.model_id) for model in eligible_models]
+        pull_counts = [arm.pull_count for arm in arms_list]
 
-        # Sort strictly descending by UCB score; break ties deterministically by suitability
-        # Round UCB scores to 5 decimals so infinitesimal floating-point noise doesn't mask true ties
-        scored_pairs.sort(
-            key=lambda pair: (
-                round(pair[1], 5),
-                _compute_candidate_suitability(pair[0], strategy, task_type, complexity),
-            ),
-            reverse=True,
-        )
+        # Stack V and b for batch matrix multiplication
+        V_stack = np.stack([arm.V for arm in arms_list])  # (K, d, d)
+        b_stack = np.stack([arm.b for arm in arms_list])  # (K, d)
+
+        # Batch compute theta_hat = V @ b: (K, d)
+        theta_stack = np.einsum('kij,kj->ki', V_stack, b_stack)
+        expected_rewards = np.dot(theta_stack, x_vec)  # (K,)
+
+        # Batch compute quadratic form x^T @ V @ x: (K,)
+        Vx = np.einsum('kij,j->ki', V_stack, x_vec)
+        quad_forms = np.einsum('ki,i->k', Vx, x_vec)
+        uncertainties = effective_alpha * np.sqrt(np.maximum(0.0, quad_forms))
+        ucb_scores = expected_rewards + uncertainties
+
+        for idx, model in enumerate(eligible_models):
+            u_score = float(ucb_scores[idx])
+            e_reward = float(expected_rewards[idx])
+            unc = float(uncertainties[idx])
+            p_count = pull_counts[idx]
+
+            score_obj = BanditScore(
+                model_id=model.model_id,
+                ucb_score=u_score,
+                expected_reward=e_reward,
+                uncertainty=unc,
+                pull_count=p_count,
+            )
+            scores[model.model_id] = score_obj
+            scored_pairs.append((model, u_score))
+
+        # Sort descending by selection score
+        # When task context (task_type / complexity) or an operational strategy is present,
+        # blend the LinUCB score with candidate suitability to ensure domain-specialized routing
+        # (coding -> Tier 4, reasoning/math -> Tier 5, routine -> Tier 1/2, balanced general -> Tier 3, frontier -> Tier 6).
+        # When neither is provided (pure regression test mode), preserve strict descending UCB ordering.
+        if (task_type is not None or complexity is not None) or (strategy and strategy in ("lowest_cost", "fastest", "highest_quality")):
+            scored_pairs.sort(
+                key=lambda pair: (
+                    pair[1] * (0.50 + 0.50 * (_compute_candidate_suitability(pair[0], strategy, task_type, complexity) / 5.0)),
+                    round(pair[1], 5),
+                    _compute_candidate_suitability(pair[0], strategy, task_type, complexity),
+                ),
+                reverse=True,
+            )
+        else:
+            scored_pairs.sort(
+                key=lambda pair: (
+                    round(pair[1], 5),
+                    _compute_candidate_suitability(pair[0], strategy, task_type, complexity),
+                ),
+                reverse=True,
+            )
 
         selected_model = scored_pairs[0][0]
         fallback_chain = [model for model, _ in scored_pairs[1:]]
@@ -351,17 +430,28 @@ class LinUCBRouter:
             x_t=x_vec,
         )
 
-    def warm_start_defaults(self) -> None:
-        """Pre-seeds the 6 core architecture arms with canonical prior representations.
+    def warm_start_defaults(
+        self,
+        active_models: Optional[List[ModelSpec]] = None,
+        force: bool = False,
+    ) -> None:
+        """Pre-seeds the bandit arms with canonical prior representations.
 
-        Ensures that cold start immediately routes appropriately (Tier 1 for routine/low-complexity,
+        Ensures that warm start immediately routes appropriately (Tier 1 for routine/low-complexity,
         Tier 4 for coding, Tier 5 for reasoning, Tier 6 for frontier multi-domain) instead of
-        blindly defaulting to Tier 6 on unpulled ties.
+        blindly defaulting to Tier 6 on unpulled ties. Seeds any arm with 0 pulls (or all if force=True).
         """
         try:
             from .features import feature_extractor
         except ImportError:
             return
+
+        # Ensure arms exist for active models if provided
+        if active_models:
+            with self._lock:
+                for m in active_models:
+                    if m.tier != "analyzer":
+                        self.get_or_create_arm(m.model_id)
 
         canonical_samples = [
             (
@@ -399,11 +489,19 @@ class LinUCBRouter:
         ]
 
         with self._lock:
+            arms_to_seed = {
+                arm_id: arm
+                for arm_id, arm in self.arms.items()
+                if force or arm.pull_count == 0
+            }
+            if not arms_to_seed:
+                return
+
             for text, tier_rewards in canonical_samples:
                 x_vec = feature_extractor.extract(text)
-                for arm_id, arm in self.arms.items():
+                for arm_id, arm in arms_to_seed.items():
                     for t_name, reward in tier_rewards.items():
-                        if t_name in arm_id:
+                        if t_name in arm_id.lower() or t_name in arm_id.replace('-', '_').lower():
                             arm.update(x_vec, reward)
 
     def update(self, model_id: str, x_t: np.ndarray, reward: float) -> None:

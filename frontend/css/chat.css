@@ -30,7 +30,20 @@
   background-color: var(--bg-app);
 }
 
-/* Scrollable Messages Stream */
+/* Smooth black-to-transparent gradient mask above the bottom input dock */
+.chat-canvas-inner::after {
+  content: "";
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  height: 200px;
+  background: linear-gradient(to top, #040404 0%, rgba(4, 4, 4, 0.95) 45%, rgba(4, 4, 4, 0.6) 75%, transparent 100%);
+  pointer-events: none;
+  z-index: 28;
+}
+
+/* Scrollable Messages Stream (Single Clean Scrollbar at viewport edge) */
 .chat-messages {
   flex: 1 1 0;
   min-height: 0;
@@ -38,15 +51,23 @@
   overflow-x: hidden;
   scroll-behavior: smooth;
   overscroll-behavior: contain;
-  padding: 24px 20px 140px; /* 140px bottom clearance for floating composer dock */
+  padding: 24px 20px 220px; /* pb-48+ bottom clearance for floating composer dock */
   display: flex;
   flex-direction: column;
-  gap: 24px;
-  max-width: var(--composer-max-width, 768px);
+  align-items: center;
   width: 100%;
-  margin: 0 auto;
+  max-width: 100%;
+  margin: 0;
   position: relative;
   box-sizing: border-box;
+  gap: 24px;
+}
+
+.welcome-hero,
+.chat-msg,
+.agentic-trace-stream {
+  max-width: var(--composer-max-width, 768px);
+  width: 100%;
 }
 
 /* ------------------------------------------------------------
@@ -73,25 +94,15 @@
 }
 
 .welcome-eyebrow-badge {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 10px;
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-full);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-secondary);
-  margin-bottom: 16px;
+  display: none !important; /* Hide ghost card artifact */
 }
 
 .welcome-eyebrow-badge .badge-dot {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background-color: var(--signal-emerald);
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.4);
+  background-color: #FFFFFF;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.4);
 }
 
 .welcome-title {
@@ -128,24 +139,62 @@
 .welcome-prompt-card,
 .quick-chip-card {
   padding: 14px 16px;
-  background: var(--bg-surface, #111114);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--hairline-specular);
-  border-radius: var(--radius-md);
+  background: #0A0A0C !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  border-radius: var(--radius-xs, 2px) !important;
   cursor: pointer;
   display: flex;
   flex-direction: column;
   gap: 4px;
   text-align: left;
   transition: all var(--spring-fast);
+  position: relative;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03);
+}
+
+/* Precision HUD Corner Brackets (┌ ┐ └ ┘ in #71717A -> #FFFFFF on hover) */
+.welcome-prompt-card::before,
+.quick-chip-card::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(to right, #71717A 6px, transparent 6px) top left,
+    linear-gradient(to bottom, #71717A 6px, transparent 6px) top left,
+    linear-gradient(to left, #71717A 6px, transparent 6px) top right,
+    linear-gradient(to bottom, #71717A 6px, transparent 6px) top right,
+    linear-gradient(to right, #71717A 6px, transparent 6px) bottom left,
+    linear-gradient(to top, #71717A 6px, transparent 6px) bottom left,
+    linear-gradient(to left, #71717A 6px, transparent 6px) bottom right,
+    linear-gradient(to top, #71717A 6px, transparent 6px) bottom right;
+  background-size: 6px 1px, 1px 6px, 6px 1px, 1px 6px, 6px 1px, 1px 6px, 6px 1px, 1px 6px;
+  background-repeat: no-repeat;
+  transition: all 0.2s ease;
+  z-index: 2;
 }
 
 .welcome-prompt-card:hover,
 .quick-chip-card:hover {
-  background: var(--bg-surface-hover);
-  border-color: var(--border-mid);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  background: #111115 !important;
+  border-color: rgba(255, 255, 255, 0.25) !important;
+  transform: translateY(-2px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
+}
+
+.welcome-prompt-card:hover::before,
+.quick-chip-card:hover::before {
+  background:
+    linear-gradient(to right, #FFFFFF 7px, transparent 7px) top left,
+    linear-gradient(to bottom, #FFFFFF 7px, transparent 7px) top left,
+    linear-gradient(to left, #FFFFFF 7px, transparent 7px) top right,
+    linear-gradient(to bottom, #FFFFFF 7px, transparent 7px) top right,
+    linear-gradient(to right, #FFFFFF 7px, transparent 7px) bottom left,
+    linear-gradient(to top, #FFFFFF 7px, transparent 7px) bottom left,
+    linear-gradient(to left, #FFFFFF 7px, transparent 7px) bottom right,
+    linear-gradient(to top, #FFFFFF 7px, transparent 7px) bottom right;
+  background-size: 7px 1px, 1px 7px, 7px 1px, 1px 7px, 7px 1px, 1px 7px, 7px 1px, 1px 7px;
+  background-repeat: no-repeat;
 }
 
 .welcome-prompt-card:active,
@@ -154,11 +203,26 @@
   transition: transform var(--spring-instant);
 }
 
+/* Strict Monochrome Tier Badges on Scenario Cards */
+.node-tier-pill,
+.node-tier-pill.t1,
+.node-tier-pill.t3,
+.node-tier-pill.t4,
+.node-tier-pill.t5 {
+  margin-left: auto;
+  font-size: 10.5px !important;
+  padding: 2px 7px !important;
+  border-radius: var(--radius-xs, 2px) !important;
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #D4D4D8 !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  font-family: var(--font-mono, monospace) !important;
+}
+
 [data-theme="light"] .welcome-prompt-card,
 [data-theme="light"] .quick-chip-card {
-  background: #FFFFFF;
-  border-color: var(--border-mid);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  background: #111115 !important;
+  border-color: rgba(255, 255, 255, 0.12) !important;
 }
 
 .welcome-prompt-header {
@@ -286,8 +350,8 @@
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background-color: var(--signal-cyan);
-  box-shadow: 0 0 6px rgba(6, 182, 212, 0.6);
+  background-color: #FFFFFF;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.6);
   animation: tracePulse 1.2s infinite ease-in-out;
 }
 
@@ -600,19 +664,23 @@
 }
 
 .wf-seg.router {
-  background: #8B5CF6;
+  background: #E4E4E7;
+  color: #040404;
 }
 
 .wf-seg.prep {
-  background: #64748B;
+  background: #A1A1AA;
+  color: #040404;
 }
 
 .wf-seg.generation {
-  background: #3B82F6;
+  background: #71717A;
+  color: #FFFFFF;
 }
 
 .wf-seg.verification {
-  background: #10B981;
+  background: #3F3F46;
+  color: #FFFFFF;
 }
 
 .waterfall-legend {
@@ -719,7 +787,8 @@
 }
 
 .scoreboard-table tr.selected {
-  background: rgba(56, 189, 248, 0.08);
+  background: rgba(255, 255, 255, 0.08) !important;
+  color: #FFFFFF !important;
 }
 
 /* Rationale Quote */
@@ -757,8 +826,8 @@
 }
 
 .thought-accordion.streaming {
-  border-color: rgba(245, 158, 11, 0.35);
-  box-shadow: 0 0 14px rgba(245, 158, 11, 0.08), inset 0 1px 0 rgba(245, 158, 11, 0.15);
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 0 14px rgba(255, 255, 255, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
 .thought-icon-pulse {
@@ -767,8 +836,8 @@
 }
 
 @keyframes thoughtPulse {
-  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 2px rgba(245, 158, 11, 0.4)); }
-  50% { transform: scale(1.18); filter: drop-shadow(0 0 8px rgba(245, 158, 11, 0.8)); }
+  0%, 100% { transform: scale(1); filter: drop-shadow(0 0 2px rgba(255, 255, 255, 0.4)); }
+  50% { transform: scale(1.18); filter: drop-shadow(0 0 8px rgba(255, 255, 255, 0.8)); }
 }
 
 .thought-header {
@@ -932,15 +1001,15 @@
 }
 
 .window-dot.red {
-  background: #FF5F56;
+  background: #3F3F46;
 }
 
 .window-dot.yellow {
-  background: #FFBD2E;
+  background: #52525B;
 }
 
 .window-dot.green {
-  background: #27C93F;
+  background: #71717A;
 }
 
 .code-lang-tag {
@@ -1068,12 +1137,12 @@
   gap: 6px;
   padding: 4px 10px;
   margin-top: 10px;
-  background: rgba(255, 69, 58, 0.08);
-  border: 1px solid rgba(255, 69, 58, 0.22);
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: var(--radius-sm, 8px);
   font-size: 12px;
   font-weight: 500;
-  color: var(--signal-red, #FF453A);
+  color: #A1A1AA;
   user-select: none;
   animation: fadeInNotice 0.2s cubic-bezier(0.16, 1, 0.3, 1);
 }
@@ -1093,8 +1162,8 @@
   display: inline-block;
   width: 7px;
   height: 15px;
-  background: var(--brand-accent, #22D3EE);
-  box-shadow: 0 0 8px rgba(34, 211, 238, 0.7);
+  background: #FFFFFF;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
   border-radius: 1px;
   vertical-align: middle;
   margin-left: 3px;

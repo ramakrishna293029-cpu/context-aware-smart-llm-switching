@@ -234,37 +234,37 @@
   font-variant-numeric: tabular-nums lining-nums;
 }
 
-/* Cumulative Cost Savings Card Highlight (Quiet Specular Hairline, No Neon Halo) */
+/* Cumulative Cost Savings Card Highlight (Strict Monochrome) */
 .benchmark-summary-grid .summary-card.highlight {
-  border-color: rgba(16, 185, 129, 0.28);
+  border-color: rgba(255, 255, 255, 0.25);
   background: linear-gradient(
     175deg,
-    rgba(16, 185, 129, 0.08) 0%,
-    var(--bg-surface, #111114) 45%
+    rgba(255, 255, 255, 0.08) 0%,
+    var(--bg-surface, #0A0A0C) 45%
   );
-  box-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(16, 185, 129, 0.20);
+  box-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.15);
 }
 
 .benchmark-summary-grid .summary-card.highlight:hover {
-  border-color: var(--signal-emerald);
+  border-color: rgba(255, 255, 255, 0.45);
 }
 
 .benchmark-summary-grid .summary-card.highlight .big-metric {
-  color: var(--signal-emerald-text, #34D399);
+  color: #FFFFFF;
 }
 
 .benchmark-summary-grid .summary-card .big-metric.text-cyan {
-  color: var(--signal-cyan-text, #38BDF8);
+  color: #E5E5EA;
 }
 
 [data-theme="light"] .benchmark-summary-grid .summary-card.highlight {
-  border-color: rgba(5, 150, 105, 0.35);
+  border-color: rgba(255, 255, 255, 0.25);
   background: linear-gradient(
     175deg,
-    rgba(5, 150, 105, 0.08) 0%,
-    #FFFFFF 50%
+    rgba(255, 255, 255, 0.08) 0%,
+    #0E0E10 50%
   );
-  box-shadow: 0 4px 16px -2px rgba(5, 150, 105, 0.12);
+  box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.6);
 }
 
 /* ------------------------------------------------------------
@@ -405,34 +405,14 @@
   border: 1px solid transparent;
 }
 
+.bm-domain-badge.domain-reasoning,
+.bm-domain-badge.domain-factual,
+.bm-domain-badge.domain-planning,
+.bm-domain-badge.domain-general,
 .bm-domain-badge.domain-coding {
-  background: var(--tier-4-bg, rgba(139, 92, 246, 0.12));
-  border-color: var(--tier-4-border, rgba(139, 92, 246, 0.28));
-  color: var(--tier-4-text, #C084FC);
-}
-
-.bm-domain-badge.domain-reasoning {
-  background: var(--tier-5-bg, rgba(245, 158, 11, 0.12));
-  border-color: var(--tier-5-border, rgba(245, 158, 11, 0.28));
-  color: var(--tier-5-text, #FBBF24);
-}
-
-.bm-domain-badge.domain-factual {
-  background: var(--tier-1-bg, rgba(16, 185, 129, 0.12));
-  border-color: var(--tier-1-border, rgba(16, 185, 129, 0.28));
-  color: var(--tier-1-text, #34D399);
-}
-
-.bm-domain-badge.domain-planning {
-  background: var(--tier-3-bg, rgba(14, 165, 233, 0.12));
-  border-color: var(--tier-3-border, rgba(14, 165, 233, 0.28));
-  color: var(--tier-3-text, #60A5FA);
-}
-
-.bm-domain-badge.domain-general {
-  background: var(--tier-2-bg, rgba(6, 182, 212, 0.12));
-  border-color: var(--tier-2-border, rgba(6, 182, 212, 0.28));
-  color: var(--tier-2-text, #22D3EE);
+  background: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #D4D4D8;
 }
 
 /* Query Cell Styling */
@@ -465,7 +445,7 @@
 }
 
 .bm-model-pill.smart-model {
-  color: var(--signal-cyan-text, #38BDF8);
+  color: #FFFFFF;
   font-weight: 600;
 }
 
@@ -492,22 +472,24 @@
   font-family: var(--font-mono);
   font-feature-settings: var(--font-features-tabular);
   font-variant-numeric: tabular-nums lining-nums;
-  background: var(--signal-emerald-bg);
-  color: var(--signal-emerald-text, #34D399);
-  border: 1px solid var(--signal-emerald-border);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.22);
 }
 
 .bm-savings-pill.neutral,
 .bm-speedup-pill.neutral {
-  background: rgba(255, 255, 255, 0.05);
+  background: rgba(255, 255, 255, 0.04);
   color: var(--text-secondary);
   border-color: var(--border-subtle);
 }
 
 .bm-savings-pill.negative,
 .bm-speedup-pill.negative {
-  background: var(--signal-rose-bg);
-  color: var(--signal-rose-text, #FB7185);
+  background: rgba(255, 255, 255, 0.04);
+  color: #A1A1AA;
+  border-color: rgba(255, 255, 255, 0.12);
+}
   border-color: var(--signal-rose-border);
 }
 
@@ -537,5 +519,5 @@
 }
 
 .bm-row-error td {
-  background-color: rgba(244, 63, 94, 0.04) !important;
+  background-color: rgba(255, 255, 255, 0.04) !important;
 }

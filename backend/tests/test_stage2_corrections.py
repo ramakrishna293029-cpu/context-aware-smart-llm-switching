@@ -253,3 +253,23 @@ class TestContextAwareCompletionCache:
         assert d2["response"] == d1["response"]
         assert d2.get("switch_reason") == "Context-Aware Completion Cache Hit"
         assert d2.get("fallback_reason") == "exact_cache"
+
+    def test_semantic_completion_cache_similarity_hit(self):
+        """Semantic cache returns cached response when query vector cosine similarity >= 0.985."""
+        from app.pipeline import completion_cache_put, semantic_cache_search, clear_completion_cache
+        from app.features import feature_extractor
+        clear_completion_cache()
+
+        v1 = feature_extractor.extract("Explain what an abstract syntax tree is in compilers.")
+        completion_cache_put("test_key_1", {
+            "response": "An Abstract Syntax Tree (AST) represents hierarchical syntactic structure.",
+            "strategy": "balanced",
+            "model_id": "gemini-tier_1",
+            "vector": v1,
+            "answer_mode": "switch",
+        })
+
+        v2 = feature_extractor.extract("Explain what an abstract syntax tree is in compilers.")
+        res = semantic_cache_search(v2, strategy="balanced", threshold=0.985)
+        assert res is not None
+        assert "Abstract Syntax Tree" in res["response"]

@@ -1,7 +1,9 @@
 /**
- * Context-Aware Smart LLM Switcher — Live Routing Topology Ribbon
- * Apple HIG & Claude Standard Design: Liquid Glass, Specular Hairlines, Spring Physics
- * 6-Tier Architecture Micro-Visualization & LinUCB Contextual Bandit Telemetry
+ * ============================================================================
+ * Enterprise Monochromatic Routing Topology & Model Matrix (6 Arms)
+ * Precision Autonomous Agent Command Center — Strict Black & Charcoal System
+ * 1px Geometric HUD Lines · Razor Corner Brackets · Segmented Telemetry Bars
+ * ============================================================================
  */
 
 /* ============================================================
@@ -12,20 +14,17 @@
   width: 100%;
   position: relative;
   z-index: 25;
-  background: var(--bg-surface, rgba(18, 18, 22, 0.72));
-  backdrop-filter: blur(24px) saturate(190%);
-  -webkit-backdrop-filter: blur(24px) saturate(190%);
-  border-bottom: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
-  box-shadow: var(--hairline-top, inset 0 1px 0 rgba(255, 255, 255, 0.10)), 0 4px 16px rgba(0, 0, 0, 0.25);
-  transition: background 0.24s cubic-bezier(0.16, 1, 0.3, 1),
-              border-color 0.24s cubic-bezier(0.16, 1, 0.3, 1),
-              box-shadow 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  background: var(--bg-surface, rgba(10, 10, 12, 0.90));
+  backdrop-filter: var(--backdrop-glass, blur(16px));
+  -webkit-backdrop-filter: var(--backdrop-glass, blur(16px));
+  border-bottom: 1px solid var(--border-subtle, #1C1C1F);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04), 0 4px 16px rgba(0, 0, 0, 0.6);
+  transition: background 0.2s ease, border-color 0.2s ease;
 }
 
 [data-theme="light"] .architecture-ribbon {
-  background: var(--bg-surface, rgba(255, 255, 255, 0.85));
-  border-bottom: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.06));
-  box-shadow: var(--hairline-top, inset 0 1px 0 rgba(255, 255, 255, 0.90)), 0 2px 8px rgba(0, 0, 0, 0.03);
+  background: rgba(14, 14, 18, 0.95);
+  border-bottom: 1px solid #232328;
 }
 
 /* 40px Horizontal Live Routing Topology Bar */
@@ -56,49 +55,44 @@
   align-items: center;
   gap: 6px;
   padding: 3px 10px;
-  border-radius: var(--radius-full, 9999px);
-  background: var(--signal-indigo-bg, rgba(99, 102, 241, 0.12));
-  border: 1px solid var(--signal-indigo-border, rgba(99, 102, 241, 0.30));
+  border-radius: var(--radius-xs, 2px);
+  background: #0E0E12;
+  border: 1px solid #27272A;
   font-size: 11px;
   font-family: var(--font-mono, "SF Mono", Menlo, monospace);
   font-variant-numeric: tabular-nums;
-  color: #A5B4FC;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 0 10px rgba(99, 102, 241, 0.15);
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  color: #E4E4E7;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  transition: all 0.2s ease;
   white-space: nowrap;
   max-width: 270px;
   user-select: none;
 }
 
 [data-theme="light"] .topology-node.analyzer {
-  background: rgba(88, 86, 214, 0.10);
-  border-color: rgba(88, 86, 214, 0.25);
-  color: #4338CA;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.8), 0 1px 3px rgba(88, 86, 214, 0.12);
+  background: #18181D;
+  border-color: #2F2F36;
+  color: #FFFFFF;
 }
 
 .topology-node.analyzer .top-node-icon {
   font-size: 11px;
   line-height: 1;
-  color: var(--signal-indigo, #6366F1);
+  color: #D4D4D8;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  transition: transform 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: transform 0.2s ease;
 }
 
 .topology-node.analyzer .top-node-label {
   font-weight: 700;
   letter-spacing: 0.02em;
-  color: #C7D2FE;
-}
-
-[data-theme="light"] .topology-node.analyzer .top-node-label {
-  color: #3730A3;
+  color: #FFFFFF;
 }
 
 .topology-node.analyzer .top-node-model {
-  color: var(--text-secondary, rgba(235, 235, 245, 0.65));
+  color: #A1A1AA;
   font-weight: 500;
   max-width: 140px;
   overflow: hidden;
@@ -106,16 +100,12 @@
   white-space: nowrap;
 }
 
-[data-theme="light"] .topology-node.analyzer .top-node-model {
-  color: var(--text-secondary, #6E6E73);
-}
-
 /* Analyzer in Active Evaluating / Analyzing State */
 .topology-node.analyzer.analyzing {
-  border-color: var(--signal-indigo, #6366F1);
-  background: rgba(99, 102, 241, 0.22);
-  box-shadow: 0 0 16px rgba(99, 102, 241, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.2);
-  animation: analyzer-pulse 1.4s infinite cubic-bezier(0.16, 1, 0.3, 1);
+  border-color: rgba(255, 255, 255, 0.45);
+  background: rgba(255, 255, 255, 0.08);
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.2), inset 0 1px 0 rgba(255, 255, 255, 0.15);
+  animation: analyzer-pulse 1.4s infinite ease-in-out;
 }
 
 .topology-node.analyzer.analyzing .top-node-icon {
@@ -124,36 +114,32 @@
 
 @keyframes analyzer-pulse {
   0% {
-    box-shadow: 0 0 8px rgba(99, 102, 241, 0.3);
-    border-color: rgba(99, 102, 241, 0.4);
+    box-shadow: 0 0 6px rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.3);
   }
   50% {
-    box-shadow: 0 0 18px rgba(99, 102, 241, 0.65);
-    border-color: rgba(99, 102, 241, 0.9);
+    box-shadow: 0 0 14px rgba(255, 255, 255, 0.4);
+    border-color: rgba(255, 255, 255, 0.7);
   }
   100% {
-    box-shadow: 0 0 8px rgba(99, 102, 241, 0.3);
-    border-color: rgba(99, 102, 241, 0.4);
+    box-shadow: 0 0 6px rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.3);
   }
 }
 
 @keyframes icon-spin {
   0% { transform: scale(1); }
-  50% { transform: scale(1.22); }
+  50% { transform: scale(1.15); }
   100% { transform: scale(1); }
 }
 
-/* Dynamic Animated SVG Flow Connector */
+/* Dynamic Animated Flow Connector */
 .topology-connector {
   display: flex;
   align-items: center;
-  color: var(--text-muted, rgba(235, 235, 245, 0.38));
-  transition: color 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  color: #71717A;
+  transition: color 0.2s ease;
   user-select: none;
-}
-
-[data-theme="light"] .topology-connector {
-  color: var(--text-muted, #86868B);
 }
 
 .topology-connector .conn-svg {
@@ -165,8 +151,8 @@
 
 .topology-connector.flowing,
 .topology-node.analyzer.analyzing + .topology-connector {
-  color: var(--signal-indigo, #6366F1);
-  filter: drop-shadow(0 0 4px rgba(99, 102, 241, 0.7));
+  color: #FFFFFF;
+  filter: drop-shadow(0 0 4px rgba(255, 255, 255, 0.5));
 }
 
 .topology-connector.flowing .conn-svg path,
@@ -192,89 +178,60 @@
 .topology-tier-node,
 .rnode-tier {
   padding: 2px 7px;
-  border-radius: var(--radius-xs, 5px);
-  background: rgba(255, 255, 255, 0.04);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.07));
+  border-radius: var(--radius-xs, 2px);
+  background: #0A0A0C;
+  border: 1px solid var(--border-subtle, #1C1C1F);
   font-size: 11px;
   font-family: var(--font-mono, "SF Mono", Menlo, monospace);
   font-variant-numeric: tabular-nums;
   font-weight: 600;
-  color: var(--text-muted, rgba(235, 235, 245, 0.42));
-  transition: all 0.22s cubic-bezier(0.16, 1, 0.3, 1);
+  color: var(--text-muted, #71717A);
+  transition: all 0.2s ease;
   cursor: default;
   user-select: none;
   box-sizing: border-box;
 }
 
-[data-theme="light"] .topology-tier-node,
-[data-theme="light"] .rnode-tier {
-  background: rgba(0, 0, 0, 0.03);
-  border-color: rgba(0, 0, 0, 0.08);
-  color: #86868B;
-}
-
 .topology-tier-node:hover,
 .rnode-tier:hover {
   background: rgba(255, 255, 255, 0.08);
-  color: var(--text-primary, #FFFFFF);
-  border-color: var(--border-mid, rgba(255, 255, 255, 0.15));
+  color: #FFFFFF;
+  border-color: rgba(255, 255, 255, 0.25);
 }
 
-[data-theme="light"] .topology-tier-node:hover,
-[data-theme="light"] .rnode-tier:hover {
-  background: rgba(0, 0, 0, 0.06);
-  color: #1D1D1F;
-}
-
-/* Tier Node State: Active Tier (High-Contrast Active Outline + Specular Glow) */
+/* Tier Node State: Active Tier (High-Contrast Silver/White Badge) */
 .topology-tier-node.active-tier,
 .rnode-tier.active-tier {
-  background: var(--signal-indigo-bg, rgba(99, 102, 241, 0.20)) !important;
-  border-color: var(--signal-indigo, #6366F1) !important;
+  background: rgba(255, 255, 255, 0.14) !important;
+  border-color: #D4D4D8 !important;
   color: #FFFFFF !important;
-  box-shadow: 0 0 12px rgba(99, 102, 241, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  box-shadow: 0 0 10px rgba(255, 255, 255, 0.15), inset 0 1px 0 rgba(255, 255, 255, 0.25);
   transform: translateY(-1px);
 }
 
-[data-theme="light"] .topology-tier-node.active-tier,
-[data-theme="light"] .rnode-tier.active-tier {
-  background: rgba(88, 86, 214, 0.16) !important;
-  border-color: #5856D6 !important;
-  color: #3730A3 !important;
-  box-shadow: 0 0 10px rgba(88, 86, 214, 0.35), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
-/* Tier Node State: Escalated Tier (Dynamic Amber Escalation from Lower Tier) */
+/* Tier Node State: Escalated Tier */
 .topology-tier-node.escalated-tier,
 .rnode-tier.escalated-tier {
-  background: var(--signal-amber-bg, rgba(255, 159, 10, 0.18)) !important;
-  border-color: var(--signal-amber, #FF9F0A) !important;
-  color: #FFA116 !important;
-  box-shadow: 0 0 14px rgba(255, 159, 10, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.25);
+  background: rgba(255, 255, 255, 0.10) !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
+  color: #FFFFFF !important;
+  box-shadow: 0 0 12px rgba(255, 255, 255, 0.22);
   animation: escalation-badge-pulse 1.8s infinite ease-in-out;
   transform: translateY(-1px);
 }
 
-[data-theme="light"] .topology-tier-node.escalated-tier,
-[data-theme="light"] .rnode-tier.escalated-tier {
-  background: rgba(255, 149, 0, 0.15) !important;
-  border-color: #FF9500 !important;
-  color: #B45309 !important;
-  box-shadow: 0 0 10px rgba(255, 149, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.8);
-}
-
 @keyframes escalation-badge-pulse {
   0% {
-    box-shadow: 0 0 8px rgba(255, 159, 10, 0.35);
-    border-color: rgba(255, 159, 10, 0.6);
+    box-shadow: 0 0 6px rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.3);
   }
   50% {
-    box-shadow: 0 0 18px rgba(255, 159, 10, 0.75);
-    border-color: rgba(255, 159, 10, 1);
+    box-shadow: 0 0 14px rgba(255, 255, 255, 0.4);
+    border-color: rgba(255, 255, 255, 0.7);
   }
   100% {
-    box-shadow: 0 0 8px rgba(255, 159, 10, 0.35);
-    border-color: rgba(255, 159, 10, 0.6);
+    box-shadow: 0 0 6px rgba(255, 255, 255, 0.15);
+    border-color: rgba(255, 255, 255, 0.3);
   }
 }
 
@@ -288,7 +245,7 @@
   font-size: 11px;
   font-family: var(--font-mono, "SF Mono", Menlo, monospace);
   font-variant-numeric: tabular-nums;
-  color: var(--text-secondary, rgba(235, 235, 245, 0.65));
+  color: var(--text-secondary, #A1A1AA);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -296,35 +253,31 @@
   min-width: 0;
 }
 
-[data-theme="light"] .ribbon-status-group {
-  color: var(--text-secondary, #6E6E73);
-}
-
-/* Status Indicator Dot */
+/* Status Indicator Dot - Crisp Monochrome White */
 .status-indicator-dot {
   width: 6px;
   height: 6px;
   min-width: 6px;
   border-radius: var(--radius-full, 9999px);
-  background-color: var(--signal-emerald, #30D158);
-  box-shadow: 0 0 6px var(--signal-emerald, #30D158);
-  transition: all 0.24s cubic-bezier(0.16, 1, 0.3, 1);
+  background-color: #FFFFFF;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.5);
+  transition: all 0.2s ease;
 }
 
 .status-indicator-dot.analyzing {
-  background-color: var(--signal-indigo, #6366F1);
-  box-shadow: 0 0 8px var(--signal-indigo, #6366F1);
+  background-color: #D4D4D8;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.4);
   animation: dot-pulse 1s infinite ease-in-out;
 }
 
 .status-indicator-dot.active {
-  background-color: var(--signal-emerald, #30D158);
-  box-shadow: 0 0 10px var(--signal-emerald, #30D158);
+  background-color: #FFFFFF;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.6);
 }
 
 .status-indicator-dot.escalated {
-  background-color: var(--signal-amber, #FF9F0A);
-  box-shadow: 0 0 10px var(--signal-amber, #FF9F0A);
+  background-color: #E5E5EA;
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.45);
 }
 
 @keyframes dot-pulse {
@@ -340,6 +293,7 @@
   text-overflow: ellipsis;
   letter-spacing: -0.01em;
   font-weight: 500;
+  color: #A1A1AA;
 }
 
 /* Dynamic Escalation Pill */
@@ -348,15 +302,15 @@
   align-items: center;
   gap: 5px;
   padding: 1px 8px;
-  border-radius: var(--radius-full, 9999px);
-  background: var(--signal-amber-bg, rgba(255, 159, 10, 0.12));
-  border: 1px solid var(--signal-amber-border, rgba(255, 159, 10, 0.30));
-  color: var(--signal-amber, #FF9F0A);
+  border-radius: var(--radius-xs, 2px);
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
   font-size: 10px;
   font-family: var(--font-mono, "SF Mono", Menlo, monospace);
   font-weight: 700;
   letter-spacing: 0.02em;
-  box-shadow: 0 0 8px rgba(255, 159, 10, 0.25);
+  box-shadow: 0 0 8px rgba(255, 255, 255, 0.15);
   animation: escalation-pill-appear 0.3s cubic-bezier(0.16, 1, 0.3, 1);
   user-select: none;
   flex-shrink: 0;
@@ -380,6 +334,7 @@
 .escalation-indicator-pill .esc-icon {
   font-size: 10px;
   line-height: 1;
+  color: #D4D4D8;
 }
 
 .escalation-indicator-pill .esc-text {
@@ -402,35 +357,27 @@
   display: inline-flex;
   align-items: center;
   gap: 6px;
-  padding: 3px 9px;
-  border-radius: var(--radius-xs, 5px);
-  background: transparent;
-  border: 1px solid transparent;
+  padding: 4px 10px;
+  border-radius: var(--radius-xs, 2px);
+  background: #0A0A0C;
+  border: 1px solid var(--border-subtle, #1C1C1F);
   font-size: 11px;
   font-family: var(--font-mono, "SF Mono", Menlo, monospace);
   font-weight: 500;
-  color: var(--text-muted, rgba(235, 235, 245, 0.5));
+  color: var(--text-muted, #71717A);
   cursor: pointer;
   user-select: none;
-  transition: all 0.18s cubic-bezier(0.16, 1, 0.3, 1);
+  transition: all 0.18s ease;
 }
 
 .btn-ribbon-toggle:hover {
-  color: var(--text-primary, #FFFFFF);
-  background-color: var(--bg-surface-hover, rgba(255, 255, 255, 0.06));
-  border-color: var(--border-subtle, rgba(255, 255, 255, 0.08));
+  color: #FFFFFF;
+  background-color: rgba(255, 255, 255, 0.06);
+  border-color: rgba(255, 255, 255, 0.22);
 }
 
-[data-theme="light"] .btn-ribbon-toggle:hover {
-  color: var(--text-primary, #1D1D1F);
-  background-color: var(--bg-surface-hover, rgba(0, 0, 0, 0.05));
-  border-color: var(--border-subtle, rgba(0, 0, 0, 0.08));
-}
-
-/* Apple direct pointer response */
 .btn-ribbon-toggle:active {
   transform: scale(0.97);
-  transition-duration: 0.05s;
 }
 
 .btn-ribbon-toggle .toggle-arrow {
@@ -441,223 +388,216 @@
 }
 
 /* ============================================================
-   5. Collapsible Drawer & 7 Architectural Spec Cards
+   5. Collapsible Drawer & 7 Precision HUD Model Matrix Cards
    ============================================================ */
 .ribbon-drawer {
   max-height: 380px;
   opacity: 1;
   overflow: hidden;
-  background: var(--bg-surface-elevated, rgba(26, 26, 32, 0.94));
-  backdrop-filter: blur(28px) saturate(200%);
-  -webkit-backdrop-filter: blur(28px) saturate(200%);
-  border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.08));
-  box-shadow: var(--hairline-top, inset 0 1px 0 rgba(255, 255, 255, 0.10)), 0 16px 36px rgba(0, 0, 0, 0.45);
+  background: #0A0A0C;
+  backdrop-filter: var(--backdrop-glass, blur(16px));
+  -webkit-backdrop-filter: var(--backdrop-glass, blur(16px));
+  border-top: 1px solid var(--border-subtle, #1C1C1F);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.06), 0 16px 36px rgba(0, 0, 0, 0.85);
   transition: max-height 0.34s cubic-bezier(0.16, 1, 0.3, 1),
               opacity 0.26s cubic-bezier(0.16, 1, 0.3, 1),
               border-color 0.26s ease;
 }
 
-[data-theme="light"] .ribbon-drawer {
-  background: var(--bg-surface-elevated, #FFFFFF);
-  border-top: 1px solid var(--border-subtle, rgba(0, 0, 0, 0.08));
-  box-shadow: var(--hairline-top, inset 0 1px 0 rgba(255, 255, 255, 0.90)), 0 12px 28px rgba(0, 0, 0, 0.08);
-}
-
+/* Cleanly hide when collapsed — Zero Ghost Artifacts */
 .ribbon-drawer.collapsed {
-  max-height: 0;
-  opacity: 0;
-  border-top-color: transparent;
-  pointer-events: none;
+  max-height: 0 !important;
+  opacity: 0 !important;
+  border-top-color: transparent !important;
+  pointer-events: none !important;
+  visibility: hidden !important;
 }
 
-/* 7 Architecture Cards Spec Grid */
+/* 7 Architecture Cards Spec Grid with Pipeline Vector Connectors */
 .drawer-detail-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  grid-template-columns: repeat(7, minmax(0, 1fr));
   gap: 12px;
   padding: 16px 20px;
   box-sizing: border-box;
+  position: relative;
 }
 
-/* Individual Spec Card */
+@media (max-width: 1100px) {
+  .drawer-detail-grid {
+    grid-template-columns: repeat(auto-fit, minmax(135px, 1fr));
+  }
+}
+
+/* Horizontal Pipeline Vector Line connecting Decision Matrix to T1-T6 */
+.drawer-detail-grid::before {
+  content: "";
+  position: absolute;
+  top: 50%;
+  left: 20px;
+  right: 20px;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, #27272A 3%, #27272A 97%, transparent);
+  pointer-events: none;
+  z-index: 0;
+}
+
+/* Individual Precision HUD Model Matrix Spec Card */
 .drawer-tier-spec {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   padding: 12px 14px;
-  border-radius: var(--radius-sm, 8px);
-  background: rgba(255, 255, 255, 0.03);
-  border: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.06));
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  transition: all 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  border-radius: var(--radius-xs, 2px) !important;
+  background: #0A0A0C !important;
+  border: 1px solid rgba(255, 255, 255, 0.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.03) !important;
+  transition: all 0.2s ease;
   user-select: none;
+  position: relative;
+  z-index: 1;
 }
 
-[data-theme="light"] .drawer-tier-spec {
-  background: rgba(0, 0, 0, 0.02);
-  border-color: rgba(0, 0, 0, 0.06);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.6);
+/* HUD Precision Corner Bracket Framing (┌ ┐ └ ┘ in #71717A -> #FFFFFF) */
+.drawer-tier-spec::before {
+  content: "";
+  position: absolute;
+  inset: -1px;
+  pointer-events: none;
+  background:
+    linear-gradient(to right, #71717A 6px, transparent 6px) top left,
+    linear-gradient(to bottom, #71717A 6px, transparent 6px) top left,
+    linear-gradient(to left, #71717A 6px, transparent 6px) top right,
+    linear-gradient(to bottom, #71717A 6px, transparent 6px) top right,
+    linear-gradient(to right, #71717A 6px, transparent 6px) bottom left,
+    linear-gradient(to top, #71717A 6px, transparent 6px) bottom left,
+    linear-gradient(to left, #71717A 6px, transparent 6px) bottom right,
+    linear-gradient(to top, #71717A 6px, transparent 6px) bottom right;
+  background-size: 6px 1px, 1px 6px, 6px 1px, 1px 6px, 6px 1px, 1px 6px, 6px 1px, 1px 6px;
+  background-repeat: no-repeat;
+  transition: all 0.2s ease;
+  z-index: 2;
 }
 
 .drawer-tier-spec:hover {
-  background: rgba(255, 255, 255, 0.06);
-  border-color: var(--border-specular, rgba(255, 255, 255, 0.16));
+  background: #111115 !important;
+  border-color: rgba(255, 255, 255, 0.22) !important;
   transform: translateY(-2px);
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.75), inset 0 1px 0 rgba(255, 255, 255, 0.08) !important;
 }
 
-[data-theme="light"] .drawer-tier-spec:hover {
-  background: rgba(0, 0, 0, 0.04);
-  border-color: rgba(0, 0, 0, 0.14);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.05);
+.drawer-tier-spec:hover::before {
+  background:
+    linear-gradient(to right, #FFFFFF 7px, transparent 7px) top left,
+    linear-gradient(to bottom, #FFFFFF 7px, transparent 7px) top left,
+    linear-gradient(to left, #FFFFFF 7px, transparent 7px) top right,
+    linear-gradient(to bottom, #FFFFFF 7px, transparent 7px) top right,
+    linear-gradient(to right, #FFFFFF 7px, transparent 7px) bottom left,
+    linear-gradient(to top, #FFFFFF 7px, transparent 7px) bottom left,
+    linear-gradient(to left, #FFFFFF 7px, transparent 7px) bottom right,
+    linear-gradient(to top, #FFFFFF 7px, transparent 7px) bottom right;
+  background-size: 7px 1px, 1px 7px, 7px 1px, 1px 7px, 7px 1px, 1px 7px, 7px 1px, 1px 7px;
+  background-repeat: no-repeat;
 }
 
-/* Card Header Tag & Tier Colors */
+/* Decision Matrix Hub Card */
+.drawer-tier-spec.decision-hub {
+  border-color: rgba(255, 255, 255, 0.16) !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.05) 0%, #0A0A0C 100%) !important;
+}
+
+/* Active Tier Card Highlight in Model Matrix Drawer */
+.drawer-tier-spec.active-tier {
+  border-color: rgba(255, 255, 255, 0.45) !important;
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.06) 0%, #0E0E12 100%) !important;
+  box-shadow: 0 0 16px rgba(255, 255, 255, 0.05), inset 0 0 12px rgba(255, 255, 255, 0.04) !important;
+}
+
+.drawer-tier-spec.active-tier::before {
+  background:
+    linear-gradient(to right, #FFFFFF 8px, transparent 8px) top left,
+    linear-gradient(to bottom, #FFFFFF 8px, transparent 8px) top left,
+    linear-gradient(to left, #FFFFFF 8px, transparent 8px) top right,
+    linear-gradient(to bottom, #FFFFFF 8px, transparent 8px) top right,
+    linear-gradient(to right, #FFFFFF 8px, transparent 8px) bottom left,
+    linear-gradient(to top, #FFFFFF 8px, transparent 8px) bottom left,
+    linear-gradient(to left, #FFFFFF 8px, transparent 8px) bottom right,
+    linear-gradient(to top, #FFFFFF 8px, transparent 8px) bottom right !important;
+  background-size: 8px 1px, 1px 8px, 8px 1px, 1px 8px, 8px 1px, 1px 8px, 8px 1px, 1px 8px !important;
+  background-repeat: no-repeat !important;
+}
+
+/* Card Header Tag & Monochrome Accent Hierarchy */
 .dts-tag {
   font-size: 10px;
   font-family: var(--font-mono, "SF Mono", Menlo, monospace);
   font-weight: 700;
   letter-spacing: 0.06em;
   text-transform: uppercase;
-  color: var(--signal-indigo, #6366F1);
+  color: #D4D4D8 !important;
   display: flex;
   align-items: center;
   gap: 4px;
 }
 
-/* Tier Specific Vibrant Badges */
-.dts-tag.t1 {
-  color: #38BDF8; /* Sky Blue · Fast Routine */
-}
-
-.dts-tag.t2 {
-  color: #34D399; /* Emerald · Fast General */
-}
-
-.dts-tag.t3 {
-  color: #A78BFA; /* Violet · Balanced Workhorse */
-}
-
-.dts-tag.t4 {
-  color: #F59E0B; /* Amber · Coding Specialist */
-}
-
-.dts-tag.t5 {
-  color: #F43F5E; /* Rose / Coral · Deep Reasoning */
-}
-
+.dts-tag.t1,
+.dts-tag.t2,
+.dts-tag.t3,
+.dts-tag.t4,
+.dts-tag.t5,
 .dts-tag.t6 {
-  color: #818CF8; /* Indigo · High Capability Frontier */
+  color: #D4D4D8 !important;
 }
 
 /* Model Title */
 .dts-name {
   font-size: 13px;
   font-weight: 600;
-  color: var(--text-primary, #FFFFFF);
+  color: #FFFFFF !important;
   line-height: 1.3;
-}
-
-[data-theme="light"] .dts-name {
-  color: #1D1D1F;
 }
 
 /* Description */
 .dts-desc {
   font-size: 11px;
-  color: var(--text-muted, rgba(235, 235, 245, 0.45));
+  color: #A1A1AA;
   line-height: 1.45;
   margin-top: 2px;
 }
 
-[data-theme="light"] .dts-desc {
-  color: #86868B;
-}
-
-/* ============================================================
-   J.A.R.V.I.S. HOLOGRAPHIC ACTIVE NODE SPEC EXTENSIONS
-   ============================================================ */
-
-.drawer-tier-spec {
-  position: relative;
-  background: rgba(3, 5, 8, 0.88) !important;
-  border: 1px solid rgba(0, 240, 255, 0.22) !important;
-  border-radius: 2px !important;
-  box-shadow: 0 0 12px rgba(0, 240, 255, 0.08), inset 0 0 10px rgba(0, 240, 255, 0.03) !important;
-  backdrop-filter: blur(12px);
-  padding: 10px 12px !important;
-  gap: 6px !important;
-}
-
-.drawer-tier-spec:hover {
-  border-color: rgba(0, 240, 255, 0.55) !important;
-  box-shadow: 0 0 18px rgba(0, 240, 255, 0.25), inset 0 0 12px rgba(0, 240, 255, 0.08) !important;
-  transform: translateY(-2px);
-}
-
-.drawer-tier-spec.decision-hub {
-  border-color: rgba(0, 240, 255, 0.4) !important;
-  background: linear-gradient(145deg, rgba(0, 240, 255, 0.08) 0%, rgba(3, 5, 8, 0.95) 100%) !important;
-}
-
-.dts-wave-container {
-  width: 100%;
-  height: 22px;
-  margin: 3px 0;
-  display: flex;
-  align-items: center;
-  background: rgba(0, 240, 255, 0.03);
-  border: 1px solid rgba(0, 240, 255, 0.15);
-  border-radius: 2px;
-  padding: 0 4px;
-  overflow: hidden;
-}
-
-.dts-wave-svg {
-  width: 100%;
-  height: 18px;
-}
-
-.dts-wave-path {
-  stroke: #00f0ff;
-  stroke-dasharray: 200;
-  animation: waveOscilloscope 2.8s linear infinite;
-  filter: drop-shadow(0 0 4px #00f0ff);
-}
-
-@keyframes waveOscilloscope {
-  from { stroke-dashoffset: 200; }
-  to { stroke-dashoffset: 0; }
-}
-
+/* Sleek Monochrome Segmented Telemetry Bars */
 .dts-meter {
   width: 100%;
-  height: 3px;
-  background: rgba(255, 255, 255, 0.08);
+  height: 4px;
+  background: #18181B !important;
+  border: 1px solid rgba(255, 255, 255, 0.05);
   border-radius: 1px;
   overflow: hidden;
-  margin: 2px 0;
+  margin: 4px 0;
+  position: relative;
 }
 
-.meter-fill {
+.meter-fill,
+.meter-fill.t1,
+.meter-fill.t2,
+.meter-fill.t3,
+.meter-fill.t4,
+.meter-fill.t5,
+.meter-fill.t6 {
   height: 100%;
   border-radius: 1px;
   transition: width 0.3s ease;
+  background: repeating-linear-gradient(90deg, #E4E4E7 0, #E4E4E7 6px, #18181B 6px, #18181B 8px) !important;
+  box-shadow: none !important;
 }
 
-.meter-fill.t1 { background: #00f0ff; box-shadow: 0 0 6px #00f0ff; }
-.meter-fill.t2 { background: #00ff66; box-shadow: 0 0 6px #00ff66; }
-.meter-fill.t3 { background: #38bdf8; box-shadow: 0 0 6px #38bdf8; }
-.meter-fill.t4 { background: #ffaa00; box-shadow: 0 0 6px #ffaa00; }
-.meter-fill.t5 { background: #ff3366; box-shadow: 0 0 6px #ff3366; }
-.meter-fill.t6 { background: #00f0ff; box-shadow: 0 0 6px #00f0ff; }
-
+/* Monospace Clean Metrics */
 .dts-telemetry {
   font-family: var(--font-mono, "SF Mono", monospace);
   font-size: 9.5px;
-  font-weight: 600;
+  font-weight: 500;
   letter-spacing: 0.06em;
-  color: rgba(0, 240, 255, 0.75);
+  color: #71717A !important;
   text-transform: uppercase;
 }
 
@@ -703,7 +643,7 @@
     order: 3;
     width: 100%;
     padding-top: 4px;
-    border-top: 1px solid var(--border-subtle, rgba(255, 255, 255, 0.04));
+    border-top: 1px solid var(--border-subtle, #1C1C1F);
   }
 
   .drawer-detail-grid {

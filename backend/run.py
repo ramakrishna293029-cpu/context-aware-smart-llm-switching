@@ -87,8 +87,9 @@ def main():
     if "--show-only" not in sys.argv:
         host = os.getenv("HOST", "0.0.0.0")
         port = int(os.getenv("PORT", "8000"))
-        print(f"Starting local server at http://127.0.0.1:{port} ...\n")
-        uvicorn.run("app.main:app", host=host, port=port, reload=True)
+        reload = "--reload" in sys.argv or os.getenv("RELOAD", "false").strip().lower() in ("1", "true", "yes")
+        print(f"Starting local server at http://127.0.0.1:{port} (reload={reload}) ...\n")
+        uvicorn.run("app.main:app", host=host, port=port, reload=reload, app_dir=str(BACKEND_DIR))
 
 
 if __name__ == "__main__":

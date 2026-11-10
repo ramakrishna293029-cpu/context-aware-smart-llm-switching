@@ -131,8 +131,8 @@ export function resetPipelineRibbon() {
     connector.classList.remove("flowing");
   }
 
-  // Clear active/escalated states on all tier nodes
-  const tierNodes = $$(".rnode-tier, .topology-tier-node");
+  // Clear active/escalated states on all tier nodes and drawer cards
+  const tierNodes = $$(".rnode-tier, .topology-tier-node, .drawer-tier-spec");
   tierNodes.forEach((node) => {
     node.classList.remove("active-tier", "escalated-tier");
   });
@@ -220,6 +220,10 @@ export function updatePipelineAnalyzerResult(info = {}) {
     if (tierCard) {
       tierCard.classList.add("active-tier");
     }
+    const drawerCard = $(`dnode-${targetTier}`);
+    if (drawerCard) {
+      drawerCard.classList.add("active-tier");
+    }
   }
 
   const statusMsg = $("pipeline-status-msg");
@@ -238,7 +242,7 @@ export function updatePipelineAnalyzerResult(info = {}) {
  * @param {string} [route.target_model] - Alternative model identifier
  */
 export function updatePipelineRouting(route = {}) {
-  const tierNodes = $$(".rnode-tier, .topology-tier-node");
+  const tierNodes = $$(".rnode-tier, .topology-tier-node, .drawer-tier-spec");
   tierNodes.forEach((node) => node.classList.remove("active-tier"));
 
   const tierKey = normalizeTierKey(route.target_tier);
@@ -246,6 +250,10 @@ export function updatePipelineRouting(route = {}) {
     const card = $(`pnode-${tierKey}`);
     if (card) {
       card.classList.add("active-tier");
+    }
+    const drawerCard = $(`dnode-${tierKey}`);
+    if (drawerCard) {
+      drawerCard.classList.add("active-tier");
     }
   }
 
@@ -293,7 +301,7 @@ export function updatePipelineDone(outcome = {}) {
   );
 
   // Clear previous states
-  const tierNodes = $$(".rnode-tier, .topology-tier-node");
+  const tierNodes = $$(".rnode-tier, .topology-tier-node, .drawer-tier-spec");
   tierNodes.forEach((node) => node.classList.remove("active-tier", "escalated-tier"));
 
   // Highlight served tier
@@ -302,6 +310,13 @@ export function updatePipelineDone(outcome = {}) {
     card.classList.add("active-tier");
     if (isEscalated) {
       card.classList.add("escalated-tier");
+    }
+  }
+  const drawerCard = $(`dnode-${servedTier}`);
+  if (drawerCard) {
+    drawerCard.classList.add("active-tier");
+    if (isEscalated) {
+      drawerCard.classList.add("escalated-tier");
     }
   }
 

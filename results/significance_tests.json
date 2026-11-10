@@ -1,0 +1,34 @@
+[
+  {
+    "Comparison": "LinUCB vs Fixed-T6",
+    "Cost_Diff_Mean": 0.03013766,
+    "Bootstrap_95CI": [
+      0.0297458463125,
+      0.030498284375
+    ],
+    "Wilcoxon_W": 0.0,
+    "p_value": 0.001953125
+  },
+  {
+    "Comparison": "LinUCB vs Static-Rule",
+    "Cost_Diff_Mean": 0.00035105999999999994,
+    "Bootstrap_95CI": [
+      -1.2976624999999977e-05,
+      0.0007517657499999988
+    ],
+    "Wilcoxon_W": 12.0,
+    "p_value": 0.130859375
+  },
+  {
+    "Comparison": "LinUCB vs FrugalGPT-Cascade",
+    "Cost_Diff_Mean": 0.00044040999999999926,
+    "Wilcoxon_W": 18.0,
+    "p_value": 0.375
+  },
+  {
+    "Comparison": "LinUCB-Warm vs LinUCB-Cold",
+    "Cost_Diff_Mean": -0.006879065000000001,
+    "Wilcoxon_W": 0.0,
+    "p_value": 0.001953125
+  }
+]

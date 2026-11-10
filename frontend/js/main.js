@@ -36,7 +36,7 @@ import {
   appendUserMessageToUI,
   createStreamingPlaceholder,
   appendAssistantResponseToUI,
-} from "./chat.js?v=3.3";
+} from "./chat.js?v=4.2";
 import {
   setupComposer,
   updateStrategyBadge,
@@ -79,7 +79,7 @@ import {
   updatePipelineRouting,
   updatePipelineDone,
   Topology,
-} from "./topology.js";
+} from "./topology.js?v=4.2";
 import {
   setupSettingsModal,
   populateSettingsForm,

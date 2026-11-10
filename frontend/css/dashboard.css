@@ -206,33 +206,29 @@
 
 /* Cumulative Cost Savings KPI Card Highlight */
 .metric-card.highlight-savings {
-  border-color: rgba(16, 185, 129, 0.28);
+  border-color: rgba(255, 255, 255, 0.28);
   background: linear-gradient(
     145deg,
-    rgba(16, 185, 129, 0.06) 0%,
+    rgba(255, 255, 255, 0.06) 0%,
     var(--bg-surface, #111114) 70%
   );
-  box-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(16, 185, 129, 0.20);
+  box-shadow: 0 4px 20px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.20);
 }
 
 .metric-card.highlight-savings:hover {
-  border-color: var(--signal-emerald);
+  border-color: #FFFFFF;
 }
 
 /* Clean High-Luminance Typography (Zero Neon Blurry Glow) */
 .metric-card .text-green,
 .metric-card.highlight-savings .metric-val.text-green {
-  color: var(--signal-emerald-text, #34D399) !important;
+  color: #FFFFFF !important;
 }
 
 [data-theme="light"] .metric-card.highlight-savings {
-  border-color: rgba(5, 150, 105, 0.35);
-  background: linear-gradient(
-    145deg,
-    rgba(5, 150, 105, 0.06) 0%,
-    #FFFFFF 75%
-  );
-  box-shadow: 0 4px 16px -2px rgba(5, 150, 105, 0.12);
+  border-color: rgba(255, 255, 255, 0.25);
+  background: #141418;
+  box-shadow: 0 4px 16px -2px rgba(0, 0, 0, 0.5);
 }
 
 /* ------------------------------------------------------------
@@ -354,34 +350,34 @@
   fill: #18181B;
 }
 
-/* Harmonized Tier Gradient Fills (Zero Blurry Glows) */
+/* Strict Monochrome Tier & Complexity Fills */
 .fill-tier-1 {
-  background: linear-gradient(90deg, #10B981, #34D399);
+  background: linear-gradient(90deg, #FFFFFF, #E5E5EA);
 }
 .fill-tier-2 {
-  background: linear-gradient(90deg, #06B6D4, #38BDF8);
+  background: linear-gradient(90deg, #E5E5EA, #D4D4D8);
 }
 .fill-tier-3 {
-  background: linear-gradient(90deg, #0EA5E9, #60A5FA);
+  background: linear-gradient(90deg, #D4D4D8, #A1A1AA);
 }
 .fill-tier-4 {
-  background: linear-gradient(90deg, #8B5CF6, #C084FC);
+  background: linear-gradient(90deg, #A1A1AA, #71717A);
 }
 .fill-tier-5 {
-  background: linear-gradient(90deg, #F59E0B, #FBBF24);
+  background: linear-gradient(90deg, #8E8E93, #52525B);
 }
 .fill-tier-6 {
-  background: linear-gradient(90deg, #F43F5E, #FB7185);
+  background: linear-gradient(90deg, #71717A, #3F3F46);
 }
 
 .fill-complexity-low {
-  background: #10B981;
+  background: #FFFFFF;
 }
 .fill-complexity-medium {
-  background: #F59E0B;
+  background: #A1A1AA;
 }
 .fill-complexity-high {
-  background: #F43F5E;
+  background: #52525B;
 }
 
 /* Empty Chart State */
@@ -515,21 +511,21 @@
 }
 
 .status-pill.success {
-  background: var(--signal-emerald-bg);
-  color: var(--signal-emerald-text, #34D399);
-  border: 1px solid var(--signal-emerald-border);
+  background: rgba(255, 255, 255, 0.08);
+  color: #FFFFFF;
+  border: 1px solid rgba(255, 255, 255, 0.22);
 }
 
 .status-pill.error {
-  background: var(--signal-rose-bg);
-  color: var(--signal-rose-text, #FB7185);
-  border: 1px solid var(--signal-rose-border);
+  background: rgba(255, 255, 255, 0.04);
+  color: #A1A1AA;
+  border: 1px solid rgba(255, 255, 255, 0.14);
 }
 
 .status-pill.fallback {
-  background: var(--signal-amber-bg);
-  color: var(--signal-amber-text, #FBBF24);
-  border: 1px solid var(--signal-amber-border);
+  background: rgba(255, 255, 255, 0.06);
+  color: #D4D4D8;
+  border: 1px solid rgba(255, 255, 255, 0.18);
 }
 
 .bandit-status-dot {

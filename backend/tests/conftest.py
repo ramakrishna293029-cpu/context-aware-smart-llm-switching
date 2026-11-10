@@ -55,10 +55,14 @@ def isolate_database():
 def fake_server():
     """Starts the deterministic fake HTTP provider in a background thread."""
     server = ThreadingHTTPServer(("127.0.0.1", TEST_PORT), FakeProviderHandler)
+    server.daemon_threads = True
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     yield server
-    server.shutdown()
+    try:
+        server.server_close()
+    except Exception:
+        pass
 
 
 @pytest.fixture(scope="session")

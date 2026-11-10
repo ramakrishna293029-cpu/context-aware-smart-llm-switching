@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import logging
 import math
 import re
+import threading
 from typing import Any, Dict, List, Optional, Tuple, Union
 
 import numpy as np
@@ -269,6 +270,7 @@ class RewardCalculator:
         latency_ms: Optional[Union[float, int, str]],
         success: bool,
         quality_score: Union[float, int, str],
+        strategy: Optional[str] = None,
     ) -> Tuple[float, Dict[str, float]]:
         """Computes composite scalar reward and breakdown dictionary.
 
@@ -321,11 +323,21 @@ class RewardCalculator:
         # Reliability / Success indicator
         S = 1.0 if bool(success) else 0.0
 
+        # Modulate weights dynamically based on routing strategy
+        if strategy == "lowest_cost":
+            eff_wq, eff_wc, eff_wl, eff_wr = 0.20, 0.50, 0.15, 0.15
+        elif strategy == "fastest":
+            eff_wq, eff_wc, eff_wl, eff_wr = 0.20, 0.15, 0.50, 0.15
+        elif strategy == "highest_quality":
+            eff_wq, eff_wc, eff_wl, eff_wr = 0.60, 0.10, 0.15, 0.15
+        else:
+            eff_wq, eff_wc, eff_wl, eff_wr = self.w_q, self.w_c, self.w_l, self.w_r
+
         # Composite reward calculation
-        q_term = self.w_q * Q
-        c_term = -self.w_c * C_norm
-        l_term = -self.w_l * L_norm
-        s_term = self.w_r * S
+        q_term = eff_wq * Q
+        c_term = -eff_wc * C_norm
+        l_term = -eff_wl * L_norm
+        s_term = eff_wr * S
 
         raw_r = q_term + c_term + l_term + s_term
         if not success and raw_r >= 0.0:
@@ -356,6 +368,9 @@ class RewardCalculator:
 quality_evaluator: ResponseQualityEvaluator = ResponseQualityEvaluator()
 reward_calculator: RewardCalculator = RewardCalculator()
 
+_bandit_update_count = 0
+_bandit_update_lock = threading.Lock()
+
 
 def record_and_update_bandit(
     router: Any,
@@ -370,6 +385,8 @@ def record_and_update_bandit(
     tracker: Optional[Any] = None,
     evaluator: Optional[ResponseQualityEvaluator] = None,
     calculator: Optional[RewardCalculator] = None,
+    strategy: Optional[str] = None,
+    persist: bool = False,
 ) -> float:
     """Computes closed-loop quality, composite reward, and safely updates bandit & tracker.
 
@@ -411,13 +428,18 @@ def record_and_update_bandit(
         latency_ms=latency_ms,
         success=success,
         quality_score=q_score,
+        strategy=strategy,
     )
 
-    # Fault-isolated router update
+    # Fault-isolated router update with debounced disk persistence
     if router is not None:
         try:
             router.update(model_id, x_t, reward)
-            if hasattr(router, "save_state"):
+            global _bandit_update_count
+            with _bandit_update_lock:
+                _bandit_update_count += 1
+                should_save = persist or (_bandit_update_count % 10 == 0)
+            if should_save and hasattr(router, "save_state"):
                 router.save_state()
         except Exception as exc:
             logger.error(

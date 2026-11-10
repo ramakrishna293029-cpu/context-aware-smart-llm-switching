@@ -289,10 +289,10 @@ function showToast(message, type = "info") {
 
   // Semantic border accent token mapping
   const borderAccents = {
-    success: "var(--accent-green, #10b981)",
-    error: "var(--accent-red, #ef4444)",
-    warning: "var(--accent-amber, #f59e0b)",
-    info: "var(--accent-blue, #6366f1)",
+    success: "#E4E4E7",
+    error: "#71717A",
+    warning: "#A1A1AA",
+    info: "#D4D4D8",
   };
   if (borderAccents[type]) {
     toast.style.borderLeft = `3px solid ${borderAccents[type]}`;

@@ -1,125 +1,119 @@
 /**
  * ============================================================================
- * S-Tier Design Tokens — OLED Obsidian & Precision Minimalist System
- * Inspired by Linear, Apple Human Interface Guidelines & Claude Web
- *
- * Core Principles:
- * 1. Zero Ambient Clutter: No CRT scanlines, no animated radar, no laser borders.
- * 2. Pure OLED True Black Canvas (#000000) with calibrated charcoal elevation.
- * 3. 0.5px / 1px Specular Hairlines using neutral translucency.
- * 4. SF Pro / Inter Typography with tabular monospace numerical telemetry.
- * 5. Semantic 6-Tier Color Palette grounded in functional specialization.
+ * Enterprise Monochromatic Design Tokens — Autonomous Agent Command Center
+ * Strict Pitch-Black & Dark Gray System (#040404 / #0A0A0C / #1C1C1F)
+ * Zero Color · Precision HUD Structural Lines · Tabular Mono Telemetry
  * ============================================================================
  */
 
 :root,
 [data-theme="dark"] {
-  /* 1. S-Tier Dark Surfaces & Layer Elevation */
-  --bg-app:               #000000;              /* Pure OLED True Black Canvas */
-  --bg-sidebar:           #09090B;              /* Deep Charcoal Navigation Rail */
-  --bg-surface-sunken:    #070709;              /* Sunken Wells & Gutter Areas */
-  --bg-surface:           #111114;              /* Resting Card Surface */
-  --bg-surface-solid:     #111114;              /* Solid Card Fallback */
-  --bg-surface-hover:     rgba(255, 255, 255, 0.045); /* Sub-perceptual Hover Wash */
+  /* 1. Strict Dark Surfaces & Layer Elevation */
+  --bg-app:               #040404;              /* Pure Pitch-Black Canvas */
+  --bg-sidebar:           #0A0A0C;              /* Deep Obsidian Navigation Rail */
+  --bg-surface-sunken:    #060608;              /* Sunken Wells & Gutter Areas */
+  --bg-surface:           #0A0A0C;              /* Resting Card Surface */
+  --bg-surface-solid:     #0A0A0C;              /* Solid Card Fallback */
+  --bg-surface-hover:     rgba(255, 255, 255, 0.04); /* Sub-perceptual Hover Wash */
   --bg-surface-active:    rgba(255, 255, 255, 0.08);  /* Tactile Press State */
-  --bg-surface-elevated:  #16161A;              /* Floating Pills & Elevated Cards */
-  --bg-surface-overlay:   #1C1C22;              /* Modals, Overlays, Floating Trays */
-  --bg-surface-glass:     rgba(17, 17, 20, 0.78);/* Translucent Liquid Glass */
-  --bg-glass:             rgba(9, 9, 11, 0.82);   /* Topbar Glass */
-  --bg-dock:              rgba(17, 17, 20, 0.88); /* Floating Prompt Dock */
-  --bg-overlay:           rgba(0, 0, 0, 0.72);   /* Calm Dimming Backdrop */
+  --bg-surface-elevated:  #0E0E12;              /* Floating Pills & Elevated Cards */
+  --bg-surface-overlay:   #121216;              /* Modals, Overlays, Floating Trays */
+  --bg-surface-glass:     rgba(10, 10, 12, 0.90);/* Translucent Liquid Glass */
+  --bg-glass:             rgba(10, 10, 12, 0.90);   /* Topbar Glass */
+  --bg-dock:              #0B0B0E;              /* Floating Prompt Dock */
+  --bg-overlay:           rgba(0, 0, 0, 0.85);   /* Calm Dimming Backdrop */
 
   /* Glassmorphic Blur Filters */
-  --backdrop-glass:       blur(24px) saturate(190%);
-  --backdrop-subtle:      blur(14px) saturate(170%);
-  --backdrop-heavy:       blur(32px) saturate(200%);
+  --backdrop-glass:       blur(16px);
+  --backdrop-subtle:      blur(12px);
+  --backdrop-heavy:       blur(24px);
 
   /* 2. Specular Hairline Borders & Dividers */
-  --border-subtle:        rgba(255, 255, 255, 0.07); /* 0.5px Structural Divider */
-  --border-mid:           rgba(255, 255, 255, 0.13); /* Interactive Control Edge */
-  --border-specular:      rgba(255, 255, 255, 0.18); /* Glass Hairline Seam */
+  --border-subtle:        #1C1C1F;              /* Muted Charcoal Structural Divider */
+  --border-mid:           rgba(255, 255, 255, 0.12); /* Interactive Control Edge */
+  --border-specular:      rgba(255, 255, 255, 0.16); /* Glass Hairline Seam */
   --border-specular-hi:   rgba(255, 255, 255, 0.28); /* Card Top Light Seam */
-  --border-focus:         rgba(255, 255, 255, 0.35); /* Focused Input Edge */
+  --border-focus:         rgba(255, 255, 255, 0.40); /* Focused Input Edge */
   --border-active:        rgba(255, 255, 255, 0.45); /* Active Control Outline */
 
-  --hairline-top:         inset 0 1px 0 rgba(255, 255, 255, 0.10);
-  --hairline-bottom:      inset 0 -1px 0 rgba(0, 0, 0, 0.60);
-  --hairline-specular:    inset 0 1px 0 0 rgba(255, 255, 255, 0.12), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
-  --hairline-floating:    0 12px 36px rgba(0, 0, 0, 0.65), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 0 rgba(255, 255, 255, 0.12);
+  --hairline-top:         inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --hairline-bottom:      inset 0 -1px 0 rgba(0, 0, 0, 0.80);
+  --hairline-specular:    inset 0 1px 0 0 rgba(255, 255, 255, 0.10), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --hairline-floating:    0 12px 36px rgba(0, 0, 0, 0.80), 0 0 0 1px rgba(255, 255, 255, 0.08), inset 0 1px 0 0 rgba(255, 255, 255, 0.10);
 
   /* Depth Shadows */
-  --shadow-sm:            0 1px 3px rgba(0, 0, 0, 0.4);
-  --shadow-md:            0 4px 16px rgba(0, 0, 0, 0.5), 0 1px 2px rgba(0, 0, 0, 0.3);
-  --shadow-lg:            0 12px 36px rgba(0, 0, 0, 0.65), 0 2px 6px rgba(0, 0, 0, 0.4);
-  --shadow-dock:          0 16px 48px rgba(0, 0, 0, 0.75), 0 0 0 1px rgba(255, 255, 255, 0.08);
+  --shadow-sm:            0 1px 3px rgba(0, 0, 0, 0.6);
+  --shadow-md:            0 4px 16px rgba(0, 0, 0, 0.7), 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-lg:            0 12px 36px rgba(0, 0, 0, 0.85), 0 2px 6px rgba(0, 0, 0, 0.5);
+  --shadow-dock:          0 16px 48px rgba(0, 0, 0, 0.90), 0 0 0 1px rgba(255, 255, 255, 0.08);
 
-  /* 3. S-Tier High-Legibility Typography (WCAG AAA) */
-  --text-primary:         #FFFFFF;              /* 100% White */
-  --text-secondary:       #B4B4BC;              /* 8.6:1 AAA Secondary Text */
-  --text-muted:           #8E8E96;              /* 5.6:1 AA/AAA Timestamps & Labels */
-  --text-tertiary:        #60606B;              /* Structural Inactive */
-  --text-code:            #ECECF1;              /* Claude-grade Code Text */
+  /* 3. High-Legibility Monochrome Typography */
+  --text-primary:         #FFFFFF;              /* Crisp Pure White */
+  --text-secondary:       #A1A1AA;              /* Neutral Silver-Gray */
+  --text-muted:           #71717A;              /* Muted Zinc-Gray for Monospace Telemetry */
+  --text-tertiary:        #52525B;              /* Structural Inactive */
+  --text-code:            #E4E4E7;              /* Clean Monospace Code Text */
 
   --accent-primary:       #FFFFFF;
-  --accent-primary-text:  #09090B;
-  --accent-primary-hover: #E4E4E7;
+  --accent-primary-text:  #040404;
+  --accent-primary-hover: #E5E5EA;
 
-  /* 4. Semantic 6-Tier Architecture Colors (High-Luminance Badges) */
-  --tier-1-color:         #10B981;
-  --tier-1-bg:            rgba(16, 185, 129, 0.10);
-  --tier-1-border:        rgba(16, 185, 129, 0.25);
-  --tier-1-text:          #34D399;
+  /* 4. Strict Monochrome 6-Tier Architecture Tokens (Zero Color) */
+  --tier-1-color:         #D4D4D8;
+  --tier-1-bg:            rgba(255, 255, 255, 0.06);
+  --tier-1-border:        rgba(255, 255, 255, 0.14);
+  --tier-1-text:          #E5E5EA;
 
-  --tier-2-color:         #06B6D4;
-  --tier-2-bg:            rgba(6, 182, 212, 0.10);
-  --tier-2-border:        rgba(6, 182, 212, 0.25);
-  --tier-2-text:          #38BDF8;
+  --tier-2-color:         #FFFFFF;
+  --tier-2-bg:            rgba(255, 255, 255, 0.14);
+  --tier-2-border:        #D4D4D8;
+  --tier-2-text:          #FFFFFF;
 
-  --tier-3-color:         #0EA5E9;
-  --tier-3-bg:            rgba(14, 165, 233, 0.10);
-  --tier-3-border:        rgba(14, 165, 233, 0.25);
-  --tier-3-text:          #60A5FA;
+  --tier-3-color:         #D4D4D8;
+  --tier-3-bg:            rgba(255, 255, 255, 0.06);
+  --tier-3-border:        rgba(255, 255, 255, 0.14);
+  --tier-3-text:          #D4D4D8;
 
-  --tier-4-color:         #8B5CF6;
-  --tier-4-bg:            rgba(139, 92, 246, 0.10);
-  --tier-4-border:        rgba(139, 92, 246, 0.25);
-  --tier-4-text:          #C084FC;
+  --tier-4-color:         #A1A1AA;
+  --tier-4-bg:            rgba(255, 255, 255, 0.06);
+  --tier-4-border:        rgba(255, 255, 255, 0.14);
+  --tier-4-text:          #A1A1AA;
 
-  --tier-5-color:         #F59E0B;
-  --tier-5-bg:            rgba(245, 158, 11, 0.10);
-  --tier-5-border:        rgba(245, 158, 11, 0.25);
-  --tier-5-text:          #FBBF24;
+  --tier-5-color:         #8E8E93;
+  --tier-5-bg:            rgba(255, 255, 255, 0.06);
+  --tier-5-border:        rgba(255, 255, 255, 0.14);
+  --tier-5-text:          #D4D4D8;
 
-  --tier-6-color:         #F43F5E;
-  --tier-6-bg:            rgba(244, 63, 94, 0.10);
-  --tier-6-border:        rgba(244, 63, 94, 0.25);
-  --tier-6-text:          #FB7185;
+  --tier-6-color:         #71717A;
+  --tier-6-bg:            rgba(255, 255, 255, 0.06);
+  --tier-6-border:        rgba(255, 255, 255, 0.14);
+  --tier-6-text:          #E5E5EA;
 
-  /* General Semantic Signals */
-  --signal-emerald:       #10B981;
-  --signal-emerald-bg:    rgba(16, 185, 129, 0.10);
-  --signal-emerald-border:rgba(16, 185, 129, 0.25);
-  --signal-emerald-text:  #34D399;
+  /* General Semantic Signals (ALL MONOCHROME) */
+  --signal-emerald:       #FFFFFF;
+  --signal-emerald-bg:    rgba(255, 255, 255, 0.08);
+  --signal-emerald-border:rgba(255, 255, 255, 0.20);
+  --signal-emerald-text:  #FFFFFF;
 
-  --signal-cyan:          #06B6D4;
-  --signal-cyan-bg:       rgba(6, 182, 212, 0.10);
-  --signal-cyan-border:   rgba(6, 182, 212, 0.25);
-  --signal-cyan-text:     #38BDF8;
+  --signal-cyan:          #E5E5EA;
+  --signal-cyan-bg:       rgba(255, 255, 255, 0.08);
+  --signal-cyan-border:   rgba(255, 255, 255, 0.20);
+  --signal-cyan-text:     #E5E5EA;
 
-  --signal-indigo:        #6366F1;
-  --signal-indigo-bg:     rgba(99, 102, 241, 0.10);
-  --signal-indigo-border: rgba(99, 102, 241, 0.25);
-  --signal-indigo-text:   #818CF8;
+  --signal-indigo:        #D4D4D8;
+  --signal-indigo-bg:     rgba(255, 255, 255, 0.08);
+  --signal-indigo-border: rgba(255, 255, 255, 0.20);
+  --signal-indigo-text:   #D4D4D8;
 
-  --signal-amber:         #F59E0B;
-  --signal-amber-bg:      rgba(245, 158, 11, 0.10);
-  --signal-amber-border:  rgba(245, 158, 11, 0.25);
-  --signal-amber-text:    #FBBF24;
+  --signal-amber:         #A1A1AA;
+  --signal-amber-bg:      rgba(255, 255, 255, 0.08);
+  --signal-amber-border:  rgba(255, 255, 255, 0.20);
+  --signal-amber-text:    #A1A1AA;
 
-  --signal-rose:          #F43F5E;
-  --signal-rose-bg:       rgba(244, 63, 94, 0.10);
-  --signal-rose-border:   rgba(244, 63, 94, 0.25);
-  --signal-rose-text:     #FB7185;
+  --signal-rose:          #8E8E93;
+  --signal-rose-bg:       rgba(255, 255, 255, 0.08);
+  --signal-rose-border:   rgba(255, 255, 255, 0.20);
+  --signal-rose-text:     #E5E5EA;
 
   /* 5. Font Stacks & Typographic Scale */
   --font-sans:            -apple-system, BlinkMacSystemFont, "SF Pro Text", "Inter", "Segoe UI", Roboto, sans-serif;
@@ -142,12 +136,12 @@
   --tracking-normal:      0.00em;
   --tracking-wide:        +0.02em;
 
-  /* 6. Radii & Dimensions */
-  --radius-xs:            4px;
-  --radius-sm:            6px;
-  --radius-md:            10px;
-  --radius-lg:            14px;
-  --radius-xl:            18px;
+  /* 6. Radii & Dimensions (Razor HUD Style) */
+  --radius-xs:            2px;
+  --radius-sm:            3px;
+  --radius-md:            4px;
+  --radius-lg:            6px;
+  --radius-xl:            8px;
   --radius-full:          9999px;
 
   --sidebar-width:        260px;
@@ -164,81 +158,80 @@
 }
 
 [data-theme="light"] {
-  --bg-app:               #FBFBFD;
-  --bg-sidebar:           #F4F4F6;
-  --bg-surface-sunken:    #EBEBEF;
-  --bg-surface:           #FFFFFF;
-  --bg-surface-solid:     #FFFFFF;
-  --bg-surface-hover:     rgba(0, 0, 0, 0.035);
-  --bg-surface-active:    rgba(0, 0, 0, 0.06);
-  --bg-surface-elevated:  #FFFFFF;
-  --bg-surface-overlay:   #FFFFFF;
-  --bg-surface-glass:     rgba(255, 255, 255, 0.85);
-  --bg-glass:             rgba(250, 250, 252, 0.85);
-  --bg-dock:              rgba(255, 255, 255, 0.92);
-  --bg-overlay:           rgba(0, 0, 0, 0.35);
+  --bg-app:               #0E0E10;
+  --bg-sidebar:           #121214;
+  --bg-surface-sunken:    #0A0A0C;
+  --bg-surface:           #141418;
+  --bg-surface-solid:     #141418;
+  --bg-surface-hover:     rgba(255, 255, 255, 0.05);
+  --bg-surface-active:    rgba(255, 255, 255, 0.09);
+  --bg-surface-elevated:  #18181D;
+  --bg-surface-overlay:   #1C1C22;
+  --bg-surface-glass:     rgba(18, 18, 22, 0.90);
+  --bg-glass:             rgba(18, 18, 22, 0.90);
+  --bg-dock:              #121216;
+  --bg-overlay:           rgba(0, 0, 0, 0.85);
 
-  --border-subtle:        rgba(0, 0, 0, 0.06);
-  --border-mid:           rgba(0, 0, 0, 0.12);
-  --border-specular:      rgba(0, 0, 0, 0.08);
-  --border-specular-hi:   rgba(0, 0, 0, 0.18);
-  --border-focus:         rgba(0, 0, 0, 0.28);
-  --border-active:        rgba(0, 0, 0, 0.40);
+  --border-subtle:        #232328;
+  --border-mid:           rgba(255, 255, 255, 0.14);
+  --border-specular:      rgba(255, 255, 255, 0.18);
+  --border-specular-hi:   rgba(255, 255, 255, 0.30);
+  --border-focus:         rgba(255, 255, 255, 0.45);
+  --border-active:        rgba(255, 255, 255, 0.50);
 
-  --hairline-top:         inset 0 1px 0 rgba(255, 255, 255, 0.90);
-  --hairline-bottom:      inset 0 -1px 0 rgba(0, 0, 0, 0.06);
-  --hairline-specular:    inset 0 1px 0 0 rgba(255, 255, 255, 0.8), inset 0 0 0 1px rgba(0, 0, 0, 0.05);
-  --hairline-floating:    0 12px 32px rgba(0, 0, 0, 0.10), 0 0 0 1px rgba(0, 0, 0, 0.06), inset 0 1px 0 0 rgba(255, 255, 255, 0.9);
+  --hairline-top:         inset 0 1px 0 rgba(255, 255, 255, 0.08);
+  --hairline-bottom:      inset 0 -1px 0 rgba(0, 0, 0, 0.80);
+  --hairline-specular:    inset 0 1px 0 0 rgba(255, 255, 255, 0.10), inset 0 0 0 1px rgba(255, 255, 255, 0.06);
+  --hairline-floating:    0 12px 32px rgba(0, 0, 0, 0.70), 0 0 0 1px rgba(255, 255, 255, 0.08);
 
-  --shadow-sm:            0 1px 2px rgba(0, 0, 0, 0.05);
-  --shadow-md:            0 4px 12px rgba(0, 0, 0, 0.07), 0 1px 2px rgba(0, 0, 0, 0.04);
-  --shadow-lg:            0 12px 32px rgba(0, 0, 0, 0.10), 0 2px 4px rgba(0, 0, 0, 0.04);
-  --shadow-dock:          0 16px 40px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(0, 0, 0, 0.06);
+  --shadow-sm:            0 1px 2px rgba(0, 0, 0, 0.5);
+  --shadow-md:            0 4px 12px rgba(0, 0, 0, 0.6);
+  --shadow-lg:            0 12px 32px rgba(0, 0, 0, 0.8);
+  --shadow-dock:          0 16px 40px rgba(0, 0, 0, 0.85), 0 0 0 1px rgba(255, 255, 255, 0.08);
 
-  --text-primary:         #18181B;
-  --text-secondary:       #52525B;
+  --text-primary:         #FFFFFF;
+  --text-secondary:       #A1A1AA;
   --text-muted:           #71717A;
-  --text-tertiary:        #A1A1AA;
-  --text-code:            #09090B;
+  --text-tertiary:        #52525B;
+  --text-code:            #E4E4E7;
 
-  --accent-primary:       #18181B;
-  --accent-primary-text:  #FFFFFF;
-  --accent-primary-hover: #27272A;
+  --accent-primary:       #FFFFFF;
+  --accent-primary-text:  #040404;
+  --accent-primary-hover: #E5E5EA;
 
-  /* Dual-Polarity Jewel Tone Text for Light Backgrounds */
-  --tier-1-color:         #059669;
-  --tier-1-bg:            rgba(5, 150, 105, 0.08);
-  --tier-1-border:        rgba(5, 150, 105, 0.22);
-  --tier-1-text:          #065F46;
+  --tier-1-color:         #D4D4D8;
+  --tier-1-bg:            rgba(255, 255, 255, 0.06);
+  --tier-1-border:        rgba(255, 255, 255, 0.14);
+  --tier-1-text:          #E5E5EA;
 
-  --tier-2-color:         #0891B2;
-  --tier-2-bg:            rgba(8, 145, 178, 0.08);
-  --tier-2-border:        rgba(8, 145, 178, 0.22);
-  --tier-2-text:          #0E7490;
+  --tier-2-color:         #FFFFFF;
+  --tier-2-bg:            rgba(255, 255, 255, 0.14);
+  --tier-2-border:        #D4D4D8;
+  --tier-2-text:          #FFFFFF;
 
-  --tier-3-color:         #0284C7;
-  --tier-3-bg:            rgba(2, 132, 199, 0.08);
-  --tier-3-border:        rgba(2, 132, 199, 0.22);
-  --tier-3-text:          #0369A1;
+  --tier-3-color:         #D4D4D8;
+  --tier-3-bg:            rgba(255, 255, 255, 0.06);
+  --tier-3-border:        rgba(255, 255, 255, 0.14);
+  --tier-3-text:          #D4D4D8;
 
-  --tier-4-color:         #7C3AED;
-  --tier-4-bg:            rgba(124, 58, 237, 0.08);
-  --tier-4-border:        rgba(124, 58, 237, 0.22);
-  --tier-4-text:          #6D28D9;
+  --tier-4-color:         #A1A1AA;
+  --tier-4-bg:            rgba(255, 255, 255, 0.06);
+  --tier-4-border:        rgba(255, 255, 255, 0.14);
+  --tier-4-text:          #A1A1AA;
 
-  --tier-5-color:         #D97706;
-  --tier-5-bg:            rgba(217, 119, 6, 0.08);
-  --tier-5-border:        rgba(217, 119, 6, 0.22);
-  --tier-5-text:          #B45309;
+  --tier-5-color:         #8E8E93;
+  --tier-5-bg:            rgba(255, 255, 255, 0.06);
+  --tier-5-border:        rgba(255, 255, 255, 0.14);
+  --tier-5-text:          #D4D4D8;
 
-  --tier-6-color:         #E11D48;
-  --tier-6-bg:            rgba(225, 29, 72, 0.08);
-  --tier-6-border:        rgba(225, 29, 72, 0.22);
-  --tier-6-text:          #BE123C;
+  --tier-6-color:         #71717A;
+  --tier-6-bg:            rgba(255, 255, 255, 0.06);
+  --tier-6-border:        rgba(255, 255, 255, 0.14);
+  --tier-6-text:          #E5E5EA;
 
-  --signal-emerald-text:  #065F46;
-  --signal-cyan-text:     #0E7490;
-  --signal-indigo-text:   #4338CA;
-  --signal-amber-text:    #B45309;
-  --signal-rose-text:     #BE123C;
+  --signal-emerald-text:  #FFFFFF;
+  --signal-cyan-text:     #E5E5EA;
+  --signal-indigo-text:   #D4D4D8;
+  --signal-amber-text:    #A1A1AA;
+  --signal-rose-text:     #E5E5EA;
 }

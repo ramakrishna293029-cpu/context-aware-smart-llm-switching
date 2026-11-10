@@ -1,0 +1,542 @@
+[
+  {
+    "id": "HG01",
+    "category": "greeting",
+    "query": "Hey assistant, happy to start our morning review.",
+    "tokens_in": 10,
+    "tokens_out": 18,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Good morning! Happy to assist with your review."
+  },
+  {
+    "id": "HG02",
+    "category": "greeting",
+    "query": "Good day to you, hope everything is operational.",
+    "tokens_in": 10,
+    "tokens_out": 17,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Good day! Fully operational and ready to assist."
+  },
+  {
+    "id": "HG03",
+    "category": "greeting",
+    "query": "Hi! Ready when you are for today's tasks.",
+    "tokens_in": 9,
+    "tokens_out": 16,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Ready! What is our first task?"
+  },
+  {
+    "id": "HG04",
+    "category": "greeting",
+    "query": "Greetings assistant, let's have a fruitful session.",
+    "tokens_in": 9,
+    "tokens_out": 18,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Greetings! Agreed, let's make it productive."
+  },
+  {
+    "id": "HG05",
+    "category": "greeting",
+    "query": "Hello! Looking forward to your help this morning.",
+    "tokens_in": 9,
+    "tokens_out": 17,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Hello! Glad to help. What can I do for you?"
+  },
+  {
+    "id": "HG06",
+    "category": "greeting",
+    "query": "Good evening, let's wrap up our items for today.",
+    "tokens_in": 11,
+    "tokens_out": 19,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Good evening! Ready to wrap up. What are the items?"
+  },
+  {
+    "id": "HG07",
+    "category": "greeting",
+    "query": "Hi there! Checking in for quick assistance.",
+    "tokens_in": 8,
+    "tokens_out": 16,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Hi! Standing by for your questions."
+  },
+  {
+    "id": "HG08",
+    "category": "greeting",
+    "query": "Salutations! Hope everything is running smoothly.",
+    "tokens_in": 8,
+    "tokens_out": 17,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Salutations! Everything is running well, thank you."
+  },
+  {
+    "id": "HG09",
+    "category": "greeting",
+    "query": "Hello again, hope you have capacity for a few questions.",
+    "tokens_in": 11,
+    "tokens_out": 18,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Hello! Always have capacity. Fire away!"
+  },
+  {
+    "id": "HG10",
+    "category": "greeting",
+    "query": "Good morning, glad to collaborate with you today.",
+    "tokens_in": 9,
+    "tokens_out": 18,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Good morning! Glad to collaborate. What shall we work on?"
+  },
+  {
+    "id": "HG11",
+    "category": "greeting",
+    "query": "Hi, ready to dive into some technical topics.",
+    "tokens_in": 9,
+    "tokens_out": 17,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Ready! What topics are we diving into?"
+  },
+  {
+    "id": "HG12",
+    "category": "greeting",
+    "query": "Greetings! Hope you are primed for another round.",
+    "tokens_in": 9,
+    "tokens_out": 17,
+    "oracle_tier": "tier_1",
+    "ground_truth": "Greetings! Primed and ready to assist you."
+  },
+  {
+    "id": "HM01",
+    "category": "math",
+    "query": "What is 120 * 15?",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "1800"
+  },
+  {
+    "id": "HM02",
+    "category": "math",
+    "query": "Compute 999 + 1001.",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "2000"
+  },
+  {
+    "id": "HM03",
+    "category": "math",
+    "query": "Calculate 625 / 25.",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "25"
+  },
+  {
+    "id": "HM04",
+    "category": "math",
+    "query": "What is 50% of 960?",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "480"
+  },
+  {
+    "id": "HM05",
+    "category": "math",
+    "query": "Evaluate 450 - 275.",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "175"
+  },
+  {
+    "id": "HM06",
+    "category": "math",
+    "query": "What is 16 * 16?",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "256"
+  },
+  {
+    "id": "HM07",
+    "category": "math",
+    "query": "Compute 720 / 9.",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "80"
+  },
+  {
+    "id": "HM08",
+    "category": "math",
+    "query": "What is 30 * 40?",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "1200"
+  },
+  {
+    "id": "HM09",
+    "category": "math",
+    "query": "Calculate 85 + 65.",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "150"
+  },
+  {
+    "id": "HM10",
+    "category": "math",
+    "query": "What is 10% of 1500?",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "150"
+  },
+  {
+    "id": "HM11",
+    "category": "math",
+    "query": "Evaluate 1000 - 345.",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "655"
+  },
+  {
+    "id": "HM12",
+    "category": "math",
+    "query": "What is 48 / 6?",
+    "tokens_in": 8,
+    "tokens_out": 15,
+    "oracle_tier": "tier_1",
+    "ground_truth": "8"
+  },
+  {
+    "id": "HF01",
+    "category": "factual",
+    "query": "What is the primary role of the pancreas in digestion?",
+    "tokens_in": 11,
+    "tokens_out": 80,
+    "oracle_tier": "tier_3",
+    "ground_truth": "The pancreas secretes digestive enzymes (protease, amylase, lipase) into the small intestine and hormones (insulin, glucagon) into the bloodstream."
+  },
+  {
+    "id": "HF02",
+    "category": "factual",
+    "query": "Explain what a deadlock is in database systems.",
+    "tokens_in": 10,
+    "tokens_out": 85,
+    "oracle_tier": "tier_3",
+    "ground_truth": "A deadlock occurs when two or more transactions each hold locks on resources the other transactions need, creating a circular wait where none can proceed."
+  },
+  {
+    "id": "HF03",
+    "category": "factual",
+    "query": "What causes the aurora borealis (Northern Lights)?",
+    "tokens_in": 9,
+    "tokens_out": 80,
+    "oracle_tier": "tier_3",
+    "ground_truth": "Auroras occur when charged particles from the solar wind collide with oxygen and nitrogen atoms in Earth's upper atmosphere, guided by the magnetic field."
+  },
+  {
+    "id": "HF04",
+    "category": "factual",
+    "query": "What is the purpose of an SSL/TLS certificate?",
+    "tokens_in": 10,
+    "tokens_out": 85,
+    "oracle_tier": "tier_3",
+    "ground_truth": "An SSL/TLS certificate authenticates the identity of a website or server and facilitates encrypted communication over HTTPS via asymmetric cryptography."
+  },
+  {
+    "id": "HF05",
+    "category": "factual",
+    "query": "What is the function of the myelin sheath on nerve axons?",
+    "tokens_in": 12,
+    "tokens_out": 80,
+    "oracle_tier": "tier_3",
+    "ground_truth": "The myelin sheath insulates nerve axons, accelerating the speed at which electrical action potentials propagate along nerve cells via saltatory conduction."
+  },
+  {
+    "id": "HF06",
+    "category": "factual",
+    "query": "How does asymmetric public-key cryptography differ from hashing?",
+    "tokens_in": 10,
+    "tokens_out": 90,
+    "oracle_tier": "tier_3",
+    "ground_truth": "Public-key cryptography is two-way and decryptable using a private key, whereas cryptographic hashing is a one-way deterministic digest that cannot be decrypted."
+  },
+  {
+    "id": "HF07",
+    "category": "factual",
+    "query": "What is the function of a router in computer networking?",
+    "tokens_in": 10,
+    "tokens_out": 80,
+    "oracle_tier": "tier_3",
+    "ground_truth": "A network router forwards data packets between different IP networks by analyzing destination IP addresses and consulting routing tables (Layer 3)."
+  },
+  {
+    "id": "HF08",
+    "category": "factual",
+    "query": "What is the role of chlorophyll in plants?",
+    "tokens_in": 9,
+    "tokens_out": 75,
+    "oracle_tier": "tier_3",
+    "ground_truth": "Chlorophyll is a green pigment in chloroplasts that absorbs sunlight energy to drive the synthesis of carbohydrates from carbon dioxide and water."
+  },
+  {
+    "id": "HF09",
+    "category": "factual",
+    "query": "Explain the concept of garbage collection in runtime systems.",
+    "tokens_in": 10,
+    "tokens_out": 85,
+    "oracle_tier": "tier_3",
+    "ground_truth": "Garbage collection is an automatic memory management mechanism that detects and reclaims heap memory occupied by objects that are no longer reachable by the program."
+  },
+  {
+    "id": "HF10",
+    "category": "factual",
+    "query": "What is the difference between latency and throughput in computer systems?",
+    "tokens_in": 12,
+    "tokens_out": 85,
+    "oracle_tier": "tier_3",
+    "ground_truth": "Latency is the elapsed time required to complete a single operation or transfer a packet, whereas throughput is the total volume of operations or data processed per unit time."
+  },
+  {
+    "id": "HF11",
+    "category": "factual",
+    "query": "What is an API gateway in software architecture?",
+    "tokens_in": 10,
+    "tokens_out": 85,
+    "oracle_tier": "tier_3",
+    "ground_truth": "An API gateway is a reverse proxy that sits between clients and microservices, handling routing, rate limiting, authentication, protocol translation, and request aggregation."
+  },
+  {
+    "id": "HF12",
+    "category": "factual",
+    "query": "What is cosmic microwave background radiation?",
+    "tokens_in": 8,
+    "tokens_out": 80,
+    "oracle_tier": "tier_3",
+    "ground_truth": "Cosmic microwave background radiation is the thermal remnant electromagnetic radiation left over from the early cosmological epoch of recombination in the Big Bang."
+  },
+  {
+    "id": "HC01",
+    "category": "coding",
+    "query": "Write a Python function to count the frequency of each word in a string using collections.defaultdict.",
+    "tokens_in": 19,
+    "tokens_out": 140,
+    "oracle_tier": "tier_4",
+    "ground_truth": "from collections import defaultdict\ndef word_freq(text: str) -> dict[str, int]:\n    counts = defaultdict(int)\n    for word in text.split(): counts[word.lower()] += 1\n    return dict(counts)\nassert word_freq('the cat and the dog') == {'the': 2, 'cat': 1, 'and': 1, 'dog': 1}"
+  },
+  {
+    "id": "HC02",
+    "category": "coding",
+    "query": "Implement a Python function to check if a binary tree is symmetric with unit tests.",
+    "tokens_in": 17,
+    "tokens_out": 170,
+    "oracle_tier": "tier_4",
+    "ground_truth": "class TreeNode: def __init__(self, val=0, left=None, right=None): self.val=val; self.left=left; self.right=right\ndef is_symmetric(root: TreeNode) -> bool:\n    def is_mirror(t1, t2):\n        if not t1 and not t2: return True\n        if not t1 or not t2: return False\n        return t1.val == t2.val and is_mirror(t1.right, t2.left) and is_mirror(t1.left, t2.right)\n    return is_mirror(root, root)"
+  },
+  {
+    "id": "HC03",
+    "category": "coding",
+    "query": "Write a Python function to find the missing number in an array of numbers from 0 to N with assertions.",
+    "tokens_in": 22,
+    "tokens_out": 140,
+    "oracle_tier": "tier_4",
+    "ground_truth": "def missing_number(nums: list[int]) -> int:\n    n = len(nums)\n    return n * (n + 1) // 2 - sum(nums)\nassert missing_number([3, 0, 1]) == 2"
+  },
+  {
+    "id": "HC04",
+    "category": "coding",
+    "query": "Implement a stack with push, pop, and get_min operations in O(1) time complexity in Python.",
+    "tokens_in": 19,
+    "tokens_out": 160,
+    "oracle_tier": "tier_4",
+    "ground_truth": "class MinStack:\n    def __init__(self): self.stack = []; self.min_stack = []\n    def push(self, val: int): self.stack.append(val); self.min_stack.append(val if not self.min_stack else min(val, self.min_stack[-1]))\n    def pop(self): self.stack.pop(); self.min_stack.pop()\n    def top(self): return self.stack[-1]\n    def get_min(self): return self.min_stack[-1]"
+  },
+  {
+    "id": "HC05",
+    "category": "coding",
+    "query": "Write a Python function to remove all occurrences of a specific element from a list in-place.",
+    "tokens_in": 19,
+    "tokens_out": 140,
+    "oracle_tier": "tier_4",
+    "ground_truth": "def remove_element(nums: list[int], val: int) -> int:\n    k = 0\n    for x in nums:\n        if x != val: nums[k] = x; k += 1\n    return k\nassert remove_element([3, 2, 2, 3], 3) == 2"
+  },
+  {
+    "id": "HC06",
+    "category": "coding",
+    "query": "Implement a Python function to find the maximum depth of a binary tree using recursion.",
+    "tokens_in": 18,
+    "tokens_out": 150,
+    "oracle_tier": "tier_4",
+    "ground_truth": "def max_depth(root) -> int:\n    if not root: return 0\n    return 1 + max(max_depth(root.left), max_depth(root.right))"
+  },
+  {
+    "id": "HC07",
+    "category": "coding",
+    "query": "Write a Python function that groups anagrams together from a list of strings with test assertions.",
+    "tokens_in": 18,
+    "tokens_out": 160,
+    "oracle_tier": "tier_4",
+    "ground_truth": "from collections import defaultdict\ndef group_anagrams(strs: list[str]) -> list[list[str]]:\n    ans = defaultdict(list)\n    for s in strs: ans[''.join(sorted(s))].append(s)\n    return list(ans.values())\nassert sorted([sorted(g) for g in group_anagrams(['eat','tea','tan'])]) == [['eat','tea'], ['tan']]"
+  },
+  {
+    "id": "HC08",
+    "category": "coding",
+    "query": "Implement an LRU Cache in Python using collections.OrderedDict with capacity bounds.",
+    "tokens_in": 15,
+    "tokens_out": 160,
+    "oracle_tier": "tier_4",
+    "ground_truth": "from collections import OrderedDict\nclass LRUCache:\n    def __init__(self, cap: int): self.cap = cap; self.cache = OrderedDict()\n    def get(self, key: int) -> int:\n        if key not in self.cache: return -1\n        self.cache.move_to_end(key); return self.cache[key]\n    def put(self, key: int, value: int):\n        if key in self.cache: self.cache.move_to_end(key)\n        self.cache[key] = value\n        if len(self.cache) > self.cap: self.cache.popitem(last=False)"
+  },
+  {
+    "id": "HC09",
+    "category": "coding",
+    "query": "Write a Python function to rotate a list to the right by k steps in-place.",
+    "tokens_in": 18,
+    "tokens_out": 140,
+    "oracle_tier": "tier_4",
+    "ground_truth": "def rotate_list(nums: list[int], k: int) -> None:\n    k = k % len(nums)\n    nums[:] = nums[-k:] + nums[:-k]\na = [1, 2, 3, 4, 5]; rotate_list(a, 2); assert a == [4, 5, 1, 2, 3]"
+  },
+  {
+    "id": "HC10",
+    "category": "coding",
+    "query": "Implement a Python function to find the length of the longest substring without repeating characters.",
+    "tokens_in": 18,
+    "tokens_out": 165,
+    "oracle_tier": "tier_4",
+    "ground_truth": "def length_of_longest_substring(s: str) -> int:\n    seen, left, max_len = {}, 0, 0\n    for right, c in enumerate(s):\n        if c in seen and seen[c] >= left: left = seen[c] + 1\n        seen[c] = right\n        max_len = max(max_len, right - left + 1)\n    return max_len\nassert length_of_longest_substring('abcabcbb') == 3"
+  },
+  {
+    "id": "HC11",
+    "category": "coding",
+    "query": "Write a Python function to determine if a given number is a power of two using bitwise operators.",
+    "tokens_in": 20,
+    "tokens_out": 140,
+    "oracle_tier": "tier_4",
+    "ground_truth": "def is_power_of_two(n: int) -> bool:\n    return n > 0 and (n & (n - 1)) == 0\nassert is_power_of_two(16) == True and is_power_of_two(18) == False"
+  },
+  {
+    "id": "HC12",
+    "category": "coding",
+    "query": "Implement a Python generator that yields permutations of a string recursively with test cases.",
+    "tokens_in": 17,
+    "tokens_out": 160,
+    "oracle_tier": "tier_4",
+    "ground_truth": "def str_permutations(s: str):\n    if len(s) <= 1: yield s\n    else:\n        for i, c in enumerate(s):\n            for p in str_permutations(s[:i] + s[i+1:]): yield c + p"
+  },
+  {
+    "id": "HR01",
+    "category": "reasoning",
+    "query": "Analyze how read repair and hinted handoff function in Dynamo-style distributed stores during transient node disconnects.",
+    "tokens_in": 20,
+    "tokens_out": 210,
+    "oracle_tier": "tier_5",
+    "ground_truth": "Hinted handoff stores write mutations locally on peer nodes when a target replica is temporarily offline, replaying them when the target recovers. Read repair detects stale data during read operations across quorum replicas, asynchronously updating the stale node with the latest timestamped value to ensure convergence."
+  },
+  {
+    "id": "HR02",
+    "category": "reasoning",
+    "query": "Evaluate the latency implications of Spanner's two-phase commit over Paxos groups compared to single-leader Raft.",
+    "tokens_in": 18,
+    "tokens_out": 210,
+    "oracle_tier": "tier_6",
+    "ground_truth": "Single-leader Raft completes commits within a single consensus round-trip among local replicas. Spanner transactions that touch multiple Paxos groups require a two-phase commit coordinator, meaning the prepare phase runs Paxos consensus in all participant groups followed by commit consensus in the coordinator group, multiplying round-trip latency across wide-area networks."
+  },
+  {
+    "id": "HR03",
+    "category": "reasoning",
+    "query": "Design a distributed rate-limiting system across multiple regions that avoids global cross-datacenter locking.",
+    "tokens_in": 17,
+    "tokens_out": 210,
+    "oracle_tier": "tier_6",
+    "ground_truth": "Allocate token quotas proportionally to regional gateways based on historical regional traffic share. Each region enforces local token bucket counters locally without cross-region locks. An asynchronous control plane periodically gathers regional consumption metrics and rebalances token allocations every few seconds."
+  },
+  {
+    "id": "HR04",
+    "category": "reasoning",
+    "query": "Analyze how conflict-free replicated data types (CRDTs) achieve strong eventual consistency without consensus.",
+    "tokens_in": 16,
+    "tokens_out": 200,
+    "oracle_tier": "tier_5",
+    "ground_truth": "State-based CRDTs (CvRDT) define a join semilattice with a partial order where the merge operator is mathematically commutative, associative, and idempotent. Because updates can be applied in any order without coordination, replicas that have received the same set of states are mathematically guaranteed to converge to identical state."
+  },
+  {
+    "id": "HR05",
+    "category": "reasoning",
+    "query": "Explain how edge proxying with Anycast IP routing mitigates Distributed Denial of Service (DDoS) volumetric attacks.",
+    "tokens_in": 19,
+    "tokens_out": 200,
+    "oracle_tier": "tier_6",
+    "ground_truth": "BGP Anycast announces the same IP address from dozens of globally distributed edge PoPs. Ingress attack traffic is naturally absorbed and localized by the nearest geographical edge node rather than converging on a single datacenter, diluting the volumetric flood across the entire global backbone network."
+  },
+  {
+    "id": "HR06",
+    "category": "reasoning",
+    "query": "Evaluate the consistency anomalies of Dirty Read vs Non-Repeatable Read vs Phantom Read in SQL isolation levels.",
+    "tokens_in": 19,
+    "tokens_out": 200,
+    "oracle_tier": "tier_5",
+    "ground_truth": "Dirty Read occurs when a transaction reads uncommitted changes of another transaction. Non-repeatable Read occurs when re-reading the same row returns modified values because another transaction committed an UPDATE. Phantom Read occurs when re-executing a range query returns new rows inserted and committed by another transaction."
+  },
+  {
+    "id": "HR07",
+    "category": "reasoning",
+    "query": "Analyze how consistent hashing with bounded loads prevents cache servers from being overwhelmed under uneven key distributions.",
+    "tokens_in": 19,
+    "tokens_out": 200,
+    "oracle_tier": "tier_5",
+    "ground_truth": "Standard consistent hashing distributes keys to the nearest node on the ring, but hot keys can overwhelm individual servers. Consistent hashing with bounded loads defines a maximum capacity (e.g., 1.25 * average load). When a designated node reaches capacity, incoming keys spill over to subsequent successor nodes on the ring, bounding worst-case server load."
+  },
+  {
+    "id": "HR08",
+    "category": "reasoning",
+    "query": "Explain how optimistic concurrency control (OCC) with validation phases achieves higher throughput than pessimistic locking in low-contention workloads.",
+    "tokens_in": 21,
+    "tokens_out": 210,
+    "oracle_tier": "tier_5",
+    "ground_truth": "Pessimistic locking acquires shared/exclusive locks before every read and write, incurring lock overhead and blocking concurrent transactions. OCC allows transactions to execute writes to private workspaces without locks during the read phase. In the validation phase, it verifies whether concurrent transactions modified accessed data; if no conflicts exist, it commits atomically in a single brief lock step."
+  },
+  {
+    "id": "HR09",
+    "category": "reasoning",
+    "query": "Design an append-only WAL (Write-Ahead Log) recovery protocol for crash consistency using ARIES principles.",
+    "tokens_in": 16,
+    "tokens_out": 210,
+    "oracle_tier": "tier_6",
+    "ground_truth": "ARIES operates in three distinct phases: 1. Analysis Phase: Scan WAL forward from the latest checkpoint to reconstruct dirty pages and active transaction tables. 2. Redo Phase: Replay all history forward (repeating history) to restore state to the exact crash point. 3. Undo Phase: Scan backwards undoing actions of active uncommitted transactions and writing Compensation Log Records (CLRs) to prevent cascading aborts during repeat crashes."
+  },
+  {
+    "id": "HR10",
+    "category": "reasoning",
+    "query": "Analyze how gossip protocols achieve logarithmic message dissemination time O(log N) in decentralized cluster membership.",
+    "tokens_in": 18,
+    "tokens_out": 200,
+    "oracle_tier": "tier_5",
+    "ground_truth": "In each gossip round, every node randomly selects k peers to transmit its membership state. The spread of information follows an epidemic model where the number of infected (informed) nodes grows exponentially per round, achieving full cluster convergence in O(log N) rounds with high fault tolerance against node dropouts."
+  },
+  {
+    "id": "HR11",
+    "category": "reasoning",
+    "query": "Evaluate why micro-frontends introduce independent deployment agility at the expense of client bundle bloat and shared state complexity.",
+    "tokens_in": 20,
+    "tokens_out": 200,
+    "oracle_tier": "tier_5",
+    "ground_truth": "Micro-frontends allow independent cross-functional teams to develop, test, and deploy UI features autonomously without coordinating monolith builds. However, each micro-frontend often bundles its own runtime framework dependencies (e.g. separate React instances), increasing page bundle sizes, while cross-boundary routing and shared authentication state require complex event buses or custom elements."
+  },
+  {
+    "id": "HR12",
+    "category": "reasoning",
+    "query": "Explain how Raft prevents conflicting leader election terms by requiring a candidate to possess a log at least as up-to-date as the voter's log.",
+    "tokens_in": 23,
+    "tokens_out": 210,
+    "oracle_tier": "tier_6",
+    "ground_truth": "In Raft's RequestVote RPC, the voter compares its last log index and term against the candidate's last log index and term. If the voter's log has a higher term, or the same term but greater length, it denies the vote. Because a leader must gather votes from a majority, and committed entries reside on at least a majority, any valid leader is mathematically guaranteed to contain all previously committed log entries."
+  }
+]

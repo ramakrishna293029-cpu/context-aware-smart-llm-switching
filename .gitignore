@@ -31,3 +31,17 @@ _backup_pre_reorg/
 .DS_Store
 Thumbs.db
 .agents/
+
+# Binaries & Tooling
+bin/
+*.exe
+
+# LaTeX Build Artifacts
+*.aux
+*.bbl
+*.blg
+*.out
+*.toc
+*.fls
+*.fdb_latexmk
+*.synctex.gz

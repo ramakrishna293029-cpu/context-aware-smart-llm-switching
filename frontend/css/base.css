@@ -231,7 +231,7 @@ button:active,
   position: relative;
 }
 
-/* Main Canvas Area */
+/* Main Canvas Area with Precision HUD Micro-Grid */
 .main-canvas {
   flex: 1 1 0;
   min-width: 0;
@@ -240,7 +240,11 @@ button:active,
   flex-direction: column;
   position: relative;
   background-color: var(--bg-app);
-  overflow: hidden;
+  background-image: 
+    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
+  background-size: 24px 24px;
+  overflow: hidden !important;
 }
 
 /* Topbar Header */
@@ -359,30 +363,36 @@ button:active,
   background-color: var(--bg-surface-hover);
 }
 
-/* Engine Status & Strategy Pills */
+/* Engine Status & Strategy Pills - Enterprise Monochrome HUD */
 .strategy-badge-pill,
 .engine-status-pill {
   display: inline-flex;
   align-items: center;
   gap: 7px;
   padding: 4px 10px;
-  border-radius: var(--radius-full);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-xs, 2px);
+  background: #0A0A0C;
+  border: 1px solid var(--border-subtle, #1C1C1F);
   font-size: 11.5px;
   font-weight: 500;
-  color: var(--text-secondary);
+  color: var(--text-secondary, #A1A1AA);
   user-select: none;
   letter-spacing: -0.01em;
   transition: border-color var(--spring-fast), color var(--spring-fast);
+}
+
+.strategy-badge-pill:hover,
+.engine-status-pill:hover {
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #FFFFFF;
 }
 
 .status-pulse-dot {
   width: 6px;
   height: 6px;
   border-radius: var(--radius-full);
-  background-color: var(--signal-emerald);
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.4);
+  background-color: #FFFFFF;
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
 }
 
 /* --------------------------------------------------------------------------

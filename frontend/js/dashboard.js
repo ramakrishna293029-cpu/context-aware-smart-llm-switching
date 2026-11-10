@@ -185,31 +185,31 @@ function renderBarChart(containerId, data) {
     const y = idx * rowHeight + 18;
 
     // Semantic color mapping
-    let hexColor = "#6366F1";
+    let hexColor = "#D4D4D8";
     if (isTierChart) {
       const norm = normalizeTierKey(d.name);
-      if (norm === "tier_1") hexColor = "#10B981";      // Emerald (T1: Gemini 3.5 Flash-Lite)
-      else if (norm === "tier_2") hexColor = "#06B6D4"; // Cyan (T2: Groq GPT-OSS 20B)
-      else if (norm === "tier_3") hexColor = "#0EA5E9"; // Sky (T3: Gemini 3.6 Flash)
-      else if (norm === "tier_4") hexColor = "#8B5CF6"; // Violet (T4: Groq Qwen3.8 27B)
-      else if (norm === "tier_5") hexColor = "#F59E0B"; // Amber (T5: Groq GPT-OSS 120B)
-      else if (norm === "tier_6") hexColor = "#F43F5E"; // Rose (T6: Gemini 3.8 Flash)
+      if (norm === "tier_1") hexColor = "#FFFFFF";      // T1 (White)
+      else if (norm === "tier_2") hexColor = "#E4E4E7"; // T2 (Zinc 200)
+      else if (norm === "tier_3") hexColor = "#D4D4D8"; // T3 (Zinc 300)
+      else if (norm === "tier_4") hexColor = "#A1A1AA"; // T4 (Zinc 400)
+      else if (norm === "tier_5") hexColor = "#8E8E93"; // T5 (Zinc 500)
+      else if (norm === "tier_6") hexColor = "#71717A"; // T6 (Zinc 600)
     } else if (isComplexityChart) {
       const c = String(d.name).toLowerCase();
-      if (c.includes("low")) hexColor = "#30D158";
-      else if (c.includes("med")) hexColor = "#FF9F0A";
-      else if (c.includes("high")) hexColor = "#FF453A";
+      if (c.includes("low")) hexColor = "#E4E4E7";
+      else if (c.includes("med")) hexColor = "#A1A1AA";
+      else if (c.includes("high")) hexColor = "#71717A";
     } else {
       const n = String(d.name).toLowerCase();
-      if (n.includes("code")) hexColor = "#10B981";
-      else if (n.includes("reason")) hexColor = "#8B5CF6";
-      else if (n.includes("fact")) hexColor = "#06B6D4";
-      else if (n.includes("gemini")) hexColor = "#38BDF8";
-      else if (n.includes("groq")) hexColor = "#F97316";
-      else if (n.includes("balanced")) hexColor = "#6366F1";
-      else if (n.includes("lowest_cost")) hexColor = "#30D158";
-      else if (n.includes("fastest")) hexColor = "#FB923C";
-      else if (n.includes("highest_quality")) hexColor = "#C084FC";
+      if (n.includes("code")) hexColor = "#E4E4E7";
+      else if (n.includes("reason")) hexColor = "#D4D4D8";
+      else if (n.includes("fact")) hexColor = "#A1A1AA";
+      else if (n.includes("gemini")) hexColor = "#E5E5EA";
+      else if (n.includes("groq")) hexColor = "#D4D4D8";
+      else if (n.includes("balanced")) hexColor = "#E4E4E7";
+      else if (n.includes("lowest_cost")) hexColor = "#FFFFFF";
+      else if (n.includes("fastest")) hexColor = "#E4E4E7";
+      else if (n.includes("highest_quality")) hexColor = "#D4D4D8";
     }
 
     return `
@@ -430,20 +430,20 @@ async function loadDashboardStats() {
             // Convergence & status determination
             let statusText = "Cold / Unpulled";
             let statusClass = "";
-            let dotColor = "#94A3B8";
+            let dotColor = "#71717A";
 
             if (pulls > 0) {
               if (Number(arm.mean_reward) > 0) {
                 statusText = "Converged Optimal";
                 statusClass = "dot-pulse";
-                dotColor = "#30D158";
+                dotColor = "#E4E4E7";
               } else {
                 statusText = "Active Exploration";
-                dotColor = "#FF9F0A";
+                dotColor = "#A1A1AA";
               }
             }
 
-            const totalRewardColor = Number(totalR) >= 0 ? "var(--signal-emerald, #30D158)" : "var(--signal-red, #FF453A)";
+            const totalRewardColor = Number(totalR) >= 0 ? "#FFFFFF" : "#71717A";
 
             return `
               <tr>
@@ -451,7 +451,7 @@ async function loadDashboardStats() {
                 <td><code>${escapeHtml(mid)}</code></td>
                 <td><span style="font-family:var(--font-mono, monospace); font-weight:600;">${pulls}</span></td>
                 <td><span style="font-family:var(--font-mono, monospace); font-weight:600; color:${totalRewardColor};">${totalR}</span></td>
-                <td><span style="font-family:var(--font-mono, monospace); font-weight:600; color:#38BDF8;">${mean}</span></td>
+                <td><span style="font-family:var(--font-mono, monospace); font-weight:600; color:#E4E4E7;">${mean}</span></td>
                 <td><span style="font-family:var(--font-mono, monospace);">${alpha}</span></td>
                 <td>
                   <span class="bandit-status-pill">

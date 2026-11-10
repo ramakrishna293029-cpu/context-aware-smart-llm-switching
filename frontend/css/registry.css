@@ -196,13 +196,13 @@
   margin-top: 2px;
 }
 
-/* Natural High-Luminance Contrast (No Blurry Neon Text-Shadows) */
+/* Natural High-Luminance Contrast (Monochrome) */
 .registry-summary-grid .summary-card .big-metric.text-green {
-  color: var(--signal-emerald-text, #34D399) !important;
+  color: #FFFFFF !important;
 }
 
 .registry-summary-grid .summary-card .big-metric.text-blue {
-  color: var(--signal-cyan-text, #38BDF8) !important;
+  color: #E5E5EA !important;
 }
 
 .registry-summary-grid .summary-card .card-desc {
@@ -243,7 +243,7 @@
 
 .ping-pill.connected .ping-dot {
   background-color: var(--signal-emerald);
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.4);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.4);
 }
 
 .ping-pill.demo .ping-dot {
@@ -389,45 +389,32 @@
 }
 
 .tier-pill-analyzer {
-  background-color: rgba(168, 85, 247, 0.12) !important;
-  border: 1px solid rgba(168, 85, 247, 0.28) !important;
-  color: #C084FC !important;
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  color: #FFFFFF !important;
 }
 
-.tier-pill-t1, .tier-pill-tier1 {
-  background-color: var(--tier-1-bg) !important;
-  border: 1px solid var(--tier-1-border) !important;
-  color: var(--tier-1-text, #34D399) !important;
-}
-
-.tier-pill-t2, .tier-pill-tier2 {
-  background-color: var(--tier-2-bg) !important;
-  border: 1px solid var(--tier-2-border) !important;
-  color: var(--tier-2-text, #38BDF8) !important;
-}
-
-.tier-pill-t3, .tier-pill-tier3 {
-  background-color: var(--tier-3-bg) !important;
-  border: 1px solid var(--tier-3-border) !important;
-  color: var(--tier-3-text, #60A5FA) !important;
-}
-
-.tier-pill-t4, .tier-pill-tier4 {
-  background-color: var(--tier-4-bg) !important;
-  border: 1px solid var(--tier-4-border) !important;
-  color: var(--tier-4-text, #C084FC) !important;
+.tier-pill-t1, .tier-pill-tier1,
+.tier-pill-t2, .tier-pill-tier2,
+.tier-pill-t3, .tier-pill-tier3,
+.tier-pill-t4, .tier-pill-tier4,
+.tier-pill-t5, .tier-pill-tier5,
+.tier-pill-t6, .tier-pill-tier6 {
+  background-color: rgba(255, 255, 255, 0.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  color: #D4D4D8 !important;
 }
 
 .tier-pill-t5, .tier-pill-tier5 {
   background-color: var(--tier-5-bg) !important;
   border: 1px solid var(--tier-5-border) !important;
-  color: var(--tier-5-text, #FBBF24) !important;
+  color: var(--tier-5-text, #A1A1AA) !important;
 }
 
 .tier-pill-t6, .tier-pill-tier6 {
   background-color: var(--tier-6-bg) !important;
   border: 1px solid var(--tier-6-border) !important;
-  color: var(--tier-6-text, #FB7185) !important;
+  color: var(--tier-6-text, #8E8E93) !important;
 }
 
 /* Model Name Cell */
@@ -466,6 +453,9 @@
   letter-spacing: 0.04em;
   text-transform: uppercase;
   white-space: nowrap;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #E4E4E7;
 }
 
 .prov-tag::before {
@@ -474,42 +464,22 @@
   width: 5px;
   height: 5px;
   border-radius: 50%;
+  background: #D4D4D8;
 }
 
-.prov-tag.gemini {
-  background: rgba(66, 133, 244, 0.12);
-  border: 1px solid rgba(66, 133, 244, 0.28);
-  color: #60a5fa;
-}
-.prov-tag.gemini::before {
-  background: #60a5fa;
-}
-
-.prov-tag.groq {
-  background: rgba(249, 115, 22, 0.12);
-  border: 1px solid rgba(249, 115, 22, 0.28);
-  color: #fb923c;
-}
-.prov-tag.groq::before {
-  background: #fb923c;
-}
-
-.prov-tag.openrouter {
-  background: rgba(168, 85, 247, 0.12);
-  border: 1px solid rgba(168, 85, 247, 0.28);
-  color: #c084fc;
-}
-.prov-tag.openrouter::before {
-  background: #c084fc;
-}
-
+.prov-tag.gemini,
+.prov-tag.groq,
+.prov-tag.openrouter,
 .prov-tag.openai {
-  background: rgba(16, 185, 129, 0.12);
-  border: 1px solid rgba(16, 185, 129, 0.28);
-  color: #34d399;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  color: #E4E4E7;
 }
+.prov-tag.gemini::before,
+.prov-tag.groq::before,
+.prov-tag.openrouter::before,
 .prov-tag.openai::before {
-  background: #34d399;
+  background: #D4D4D8;
 }
 
 /* Capability Micro-Meters (Quality, Reasoning, Coding) */
@@ -533,14 +503,14 @@
 .metric-meter-cell .meter-track {
   width: 48px;
   height: 4px;
-  background: rgba(255, 255, 255, 0.08);
+  background: #18181B;
   border-radius: var(--radius-full);
   overflow: hidden;
   position: relative;
 }
 
 [data-theme="light"] .metric-meter-cell .meter-track {
-  background: rgba(0, 0, 0, 0.08);
+  background: #18181B;
 }
 
 .metric-meter-cell .meter-bar {
@@ -550,15 +520,15 @@
 }
 
 .meter-bar.bar-quality {
-  background: linear-gradient(90deg, #6366F1, #818cf8);
+  background: #FFFFFF;
 }
 
 .meter-bar.bar-reasoning {
-  background: linear-gradient(90deg, #F59E0B, #FBBF24);
+  background: #D4D4D8;
 }
 
 .meter-bar.bar-coding {
-  background: linear-gradient(90deg, #8B5CF6, #C084FC);
+  background: #A1A1AA;
 }
 
 /* Pricing Cell */
@@ -595,7 +565,7 @@
 }
 
 .latency-cell.speed-fast {
-  color: var(--signal-cyan-text, #38BDF8);
+  color: #E4E4E7;
   font-weight: 500;
 }
 
@@ -621,7 +591,7 @@
 
 .status-indicator.active.ping-ok .status-dot {
   background-color: var(--signal-emerald);
-  box-shadow: 0 0 6px rgba(16, 185, 129, 0.4);
+  box-shadow: 0 0 6px rgba(255, 255, 255, 0.4);
 }
 
 .status-indicator.demo .status-dot {
@@ -725,7 +695,7 @@
 }
 
 .guideline-cost-profile .highlight {
-  color: var(--signal-emerald-text, #34D399);
+  color: #FFFFFF;
 }
 
 .cost-sep {
