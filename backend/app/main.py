@@ -86,6 +86,7 @@ from .security import (
     validate_outbound_url,
     is_trusted_proxy,
 )
+from . import benchmarks_sync
 from . import openrouter_catalog
 from . import tiers_store
 from .tracker import estimate_cost_usd, tracker
@@ -113,6 +114,10 @@ async def lifespan(app: FastAPI):
         await openrouter_catalog.cancel_background_tasks()
     except Exception as e:
         logger.warning(f"OpenRouter catalog task cancellation on lifespan shutdown: {e}")
+    try:
+        await benchmarks_sync.cancel_benchmark_tasks()
+    except Exception as e:
+        logger.warning(f"Benchmarks sync task cancellation on lifespan shutdown: {e}")
 
 
 app = FastAPI(
@@ -220,6 +225,10 @@ async def shutdown_event():
         await openrouter_catalog.cancel_background_tasks()
     except Exception as e:
         logger.warning(f"OpenRouter catalog task cancellation on shutdown event: {e}")
+    try:
+        await benchmarks_sync.cancel_benchmark_tasks()
+    except Exception as e:
+        logger.warning(f"Benchmarks sync task cancellation on shutdown event: {e}")
     await adapter_factory.aclose()
 
 # Rate Limiting State
@@ -1226,6 +1235,40 @@ async def get_openrouter_generation_endpoint(generation_id: str, request: Reques
         )
     except Exception as e:
         logger.error(f"Failed to fetch OpenRouter generation: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+# External Multi-Source Benchmark Sync Endpoints
+@app.post("/api/benchmarks/sync")
+async def sync_benchmarks_endpoint(request: Request):
+    """Manually triggers multi-source benchmark ingestion enforcing a 60s cooldown."""
+    _check_rate_limit(request)
+    try:
+        return await benchmarks_sync.sync_all_benchmarks_manual()
+    except benchmarks_sync.SyncCooldownError as e:
+        retry_int = math.ceil(e.retry_after_s)
+        return Response(
+            content=json.dumps({
+                "detail": str(e),
+                "retry_after": round(e.retry_after_s, 1),
+            }),
+            status_code=429,
+            media_type="application/json",
+            headers={"Retry-After": str(max(1, retry_int))},
+        )
+    except Exception as e:
+        logger.error(f"Manual benchmark sync failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/benchmarks/sources")
+async def get_benchmarks_sources_endpoint(request: Request):
+    """Returns external benchmark feed statuses, counts, and quota info."""
+    _check_rate_limit(request)
+    try:
+        return benchmarks_sync.get_sources_summary()
+    except Exception as e:
+        logger.error(f"Failed to get benchmark sources: {e}")
         raise HTTPException(status_code=500, detail=str(e))
 
 
