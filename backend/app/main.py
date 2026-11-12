@@ -113,6 +113,10 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Telemetry graceful flush on shutdown: {e}")
     try:
+        linucb_router.save_state()
+    except Exception as e:
+        logger.warning(f"LinUCB router save_state on lifespan shutdown: {e}")
+    try:
         await openrouter_catalog.cancel_background_tasks()
     except Exception as e:
         logger.warning(f"OpenRouter catalog task cancellation on lifespan shutdown: {e}")
@@ -726,6 +730,32 @@ async def route_preview(
         task_type=an_dec.task_type,
         complexity=an_dec.complexity,
     )
+    selected_model = decision.selected_model
+    fallback_chain = decision.fallback_chain
+
+    # Sticky Conversation Pinning
+    conv_id = getattr(req, "conversation_id", None) if req else None
+    if conv_id:
+        try:
+            pin = tiers_store.get_or_set_conversation_pin(conv_id)
+            if pin and pin.get("tier_id"):
+                pinned_match = None
+                for m in eligible_set.eligible_models:
+                    if m.tier == pin["tier_id"]:
+                        pinned_match = m
+                        break
+                if pinned_match:
+                    selected_model = pinned_match
+                    fallback_chain = [m for m in eligible_set.eligible_models if m.model_id != selected_model.model_id]
+            else:
+                tiers_store.get_or_set_conversation_pin(
+                    conv_id,
+                    tier_id=selected_model.tier,
+                    model_key=f"{selected_model.provider}:{selected_model.endpoint_model}",
+                    arm_epoch=getattr(selected_model, "arm_epoch", 1) or 1,
+                )
+        except Exception:
+            pass
 
     scores_dict = {
         mid: {
@@ -745,7 +775,7 @@ async def route_preview(
             "expected_reward": round(score.expected_reward, 4),
             "uncertainty": round(score.uncertainty, 4),
             "pull_count": score.pull_count,
-            "selected": mid == decision.selected_model.model_id,
+            "selected": mid == selected_model.model_id,
         }
         for mid, score in decision.scores.items()
     ]
@@ -753,10 +783,10 @@ async def route_preview(
     return {
         "feature_vector": x_t.tolist(),
         "selected_model": {
-            "model_id": decision.selected_model.model_id,
-            "name": decision.selected_model.name,
-            "provider": decision.selected_model.provider,
-            "tier": decision.selected_model.tier,
+            "model_id": selected_model.model_id,
+            "name": selected_model.name,
+            "provider": selected_model.provider,
+            "tier": selected_model.tier,
         },
         "fallback_chain": [
             {
@@ -765,11 +795,11 @@ async def route_preview(
                 "provider": m.provider,
                 "tier": m.tier,
             }
-            for m in decision.fallback_chain
+            for m in fallback_chain
         ],
-        "bandit_score": decision.scores[decision.selected_model.model_id].ucb_score,
-        "expected_reward": decision.scores[decision.selected_model.model_id].expected_reward,
-        "uncertainty": decision.scores[decision.selected_model.model_id].uncertainty,
+        "bandit_score": decision.scores[selected_model.model_id].ucb_score,
+        "expected_reward": decision.scores[selected_model.model_id].expected_reward,
+        "uncertainty": decision.scores[selected_model.model_id].uncertainty,
         "scores": scores_dict,
         "candidate_arm_scores": candidate_arm_scores,
         "eligibility": {
@@ -798,6 +828,7 @@ async def chat(req: ChatRequest, request: Request):
         deadline_ms=getattr(req, "deadline_ms", None),
         max_budget_usd=getattr(req, "max_budget_usd", None),
         session_last_model_id=getattr(req, "session_last_model_id", None),
+        conversation_id=getattr(req, "conversation_id", None),
     )
 
 
@@ -817,6 +848,7 @@ async def chat_stream(req: ChatRequest, request: Request):
             deadline_ms=getattr(req, "deadline_ms", None),
             max_budget_usd=getattr(req, "max_budget_usd", None),
             session_last_model_id=getattr(req, "session_last_model_id", None),
+            conversation_id=getattr(req, "conversation_id", None),
         ):
             yield f"data: {json.dumps(evt)}\n\n"
 
@@ -836,7 +868,7 @@ async def feedback(req: FeedbackRequest):
     # Train LinUCB bandit arm with explicit human feedback
     req_row = tracker.get_request(req.request_id)
     if req_row:
-        model_id = req_row.get("selected_model")
+        model_id = req_row.get("selected_model_id") or req_row.get("selected_model")
         query = req_row.get("query")
         if model_id and query:
             try:
@@ -943,10 +975,9 @@ async def run_benchmark(req: BenchmarkRunRequest, request: Request):
         )
 
     powerful_model = reg.strongest() or non_analyzer[-1]
-    fast_model = reg.get_by_tier("tier_1") or non_analyzer[0]
-    coding_model = reg.get_by_tier("tier_4") or (
-        non_analyzer[len(non_analyzer) // 2] if len(non_analyzer) > 1 else non_analyzer[0]
-    )
+    # Resolve baselines dynamically via capabilities and latency rather than hardcoded 6-tier assumptions
+    fast_model = min(non_analyzer, key=lambda m: (m.expected_latency_ms, tier_sort_key(m.tier)))
+    coding_model = max(non_analyzer, key=lambda m: getattr(m, "coding", 0.8) or 0.8)
 
     execution_mode = "real" if reg.has_real() else "demo"
 
@@ -958,7 +989,10 @@ async def run_benchmark(req: BenchmarkRunRequest, request: Request):
         out_tok = res.output_tokens or 0
         in_p = model.input_price_per_mtok or 0.0
         out_p = model.output_price_per_mtok or 0.0
-        cost = (in_tok * in_p + out_tok * out_p) / 1_000_000.0
+        if getattr(res, "cost_usd", None) is not None:
+            cost = float(res.cost_usd)
+        else:
+            cost = (in_tok * in_p + out_tok * out_p) / 1_000_000.0
         return model.name, cost, res.latency_ms
 
     async def _run_smart(query: str):

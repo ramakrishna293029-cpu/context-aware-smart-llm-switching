@@ -11,8 +11,9 @@ code, and current requirements, with source provenance and timestamps.
 """
 
 from datetime import datetime, timezone
+import hashlib
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from .config import settings
 from .schemas import ChatMessage
@@ -471,3 +472,35 @@ def build_context(
         system_prompt=system_prompt,
         tier=tier,
     )
+
+
+def compute_tier_config_signature(models: Optional[List[Any]] = None) -> str:
+    """Computes a deterministic hash signature of the active tier model IDs and epochs.
+
+    Prevents cache collisions across model swaps and tier reconfigurations.
+    """
+    if not models:
+        return "empty_tier_config"
+
+    parts = []
+    for m in models:
+        if hasattr(m, "tier"):
+            t = getattr(m, "tier", "")
+            mid = getattr(m, "model_id", "")
+            p = getattr(m, "provider", "")
+            ep = getattr(m, "endpoint_model", "")
+            epoch = getattr(m, "arm_epoch", 1) or 1
+            parts.append(f"{t}:{mid}:{p}:{ep}:{epoch}")
+        elif isinstance(m, dict):
+            t = m.get("tier", "")
+            mid = m.get("model_id", "")
+            p = m.get("provider", "")
+            ep = m.get("endpoint_model", "")
+            epoch = m.get("arm_epoch", 1) or 1
+            parts.append(f"{t}:{mid}:{p}:{ep}:{epoch}")
+        else:
+            parts.append(str(m))
+
+    parts.sort()
+    raw = "|".join(parts)
+    return hashlib.sha256(raw.encode("utf-8")).hexdigest()[:16]

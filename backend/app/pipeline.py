@@ -27,7 +27,7 @@ from .analyzer_llm import AnalyzerDecision
 from .bayesian import global_health_tracker
 from .circuit import circuits
 from .config import settings
-from .context import build_messages, estimate_tokens
+from .context import build_messages, estimate_tokens, compute_tier_config_signature
 from .eligibility import eligibility_filter, EligibleSet
 from .features import feature_extractor
 from .linucb import linucb_router, BanditDecision, BanditScore
@@ -35,6 +35,7 @@ from .registry import ModelRegistry, ModelSpec, tier_sort_key
 from .reward import record_and_update_bandit
 from .router import STRATEGIES, RoutingResult
 from .schemas import CandidateInfo, ChatMessage, ChatResponse, ModelInfo
+from . import tiers_store
 from .tracker import estimate_cost_usd, tracker
 
 _COMPLETION_CACHE: "OrderedDict[str, tuple[float, dict]]" = OrderedDict()
@@ -295,7 +296,7 @@ async def execute_with_fallback(
     attempts: Dict[str, Dict[str, Any]] = {}
 
     for model in chain:
-        if not circuits.allow(model.model_id):
+        if not circuits.allow(model):
             errors.append(f"{model.model_id}: circuit open")
             attempts[model.model_id] = {
                 "attempted": False,
@@ -312,7 +313,7 @@ async def execute_with_fallback(
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             if result.latency_ms is None or result.latency_ms <= 0:
                 result.latency_ms = elapsed_ms
-            circuits.success(model.model_id)
+            circuits.success(model)
             global_health_tracker.record_outcome(model.model_id, success=True, latency_ms=result.latency_ms)
             fallback_used = model.model_id != primary.model_id
             err_msg = " | ".join(errors) if errors else None
@@ -328,7 +329,9 @@ async def execute_with_fallback(
             return FallbackExecutionResult(model, result, fallback_used, err_msg, attempts)
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            circuits.failure(model.model_id)
+            status_code = getattr(exc, "status_code", None)
+            retry_after = getattr(exc, "retry_after_s", None)
+            circuits.failure(model, status_code=status_code, cooldown_s=retry_after)
             err_str = str(exc).lower()
             is_rl = "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or "rate limit" in err_str
             global_health_tracker.record_outcome(
@@ -365,7 +368,7 @@ async def stream_with_fallback(
     attempts: Dict[str, Dict[str, Any]] = {}
 
     for cand in chain:
-        if not circuits.allow(cand.model_id):
+        if not circuits.allow(cand):
             errors.append(f"{cand.model_id}: circuit open")
             attempts[cand.model_id] = {
                 "attempted": False,
@@ -435,7 +438,7 @@ async def stream_with_fallback(
             elif result.latency_ms is None or result.latency_ms <= 0:
                 result.latency_ms = elapsed_ms
 
-            circuits.success(cand.model_id)
+            circuits.success(cand)
             global_health_tracker.record_outcome(cand.model_id, success=True, latency_ms=result.latency_ms if result else None)
             fallback_used = cand.model_id != primary.model_id
             err_msg = " | ".join(errors) if errors else None
@@ -452,7 +455,9 @@ async def stream_with_fallback(
             return
         except Exception as exc:
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
-            circuits.failure(cand.model_id)
+            status_code = getattr(exc, "status_code", None)
+            retry_after = getattr(exc, "retry_after_s", None)
+            circuits.failure(cand, status_code=status_code, cooldown_s=retry_after)
             err_str = str(exc).lower()
             is_rl = "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or "rate limit" in err_str
             global_health_tracker.record_outcome(
@@ -476,7 +481,13 @@ async def stream_with_fallback(
     raise LLMAdapterError("All candidate models failed in fallback chain: " + " | ".join(errors))
 
 
-def _completion_key(query: str, history: List[ChatMessage], strategy: str, model_ids: str) -> str:
+def _completion_key(
+    query: str,
+    history: List[ChatMessage],
+    strategy: str,
+    model_ids: str,
+    config_signature: Optional[str] = None,
+) -> str:
     h = hashlib.sha1()
     h.update(query.strip().encode("utf-8"))
     h.update(b"\x00")
@@ -490,7 +501,7 @@ def _completion_key(query: str, history: List[ChatMessage], strategy: str, model
             val = str(m)
         history_texts.append(str(val) if val is not None else "")
     h.update("\n".join(history_texts).encode("utf-8"))
-    h.update(f"\x00{strategy}\x00{model_ids}".encode("utf-8"))
+    h.update(f"\x00{strategy}\x00{model_ids}\x00{config_signature or ''}".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -516,7 +527,10 @@ def completion_cache_put(key: str, payload: dict) -> None:
 
 
 def semantic_cache_search(
-    query_vec: Optional[np.ndarray], strategy: str, threshold: float = 0.985
+    query_vec: Optional[np.ndarray],
+    strategy: str,
+    threshold: float = 0.985,
+    config_signature: Optional[str] = None,
 ) -> Optional[dict]:
     """Scans the completion cache using vectorized cosine similarity on 16D feature vectors.
 
@@ -545,6 +559,8 @@ def semantic_cache_search(
             if now - ts > _COMPLETION_CACHE_TTL:
                 continue
             if payload.get("strategy") and payload.get("strategy") != strategy:
+                continue
+            if config_signature and payload.get("config_signature") != config_signature:
                 continue
             c_vec = payload.get("vector")
             if c_vec is not None:
@@ -1283,6 +1299,7 @@ async def run_unary_chat(
     deadline_ms: Optional[float] = None,
     max_budget_usd: Optional[float] = None,
     session_last_model_id: Optional[str] = None,
+    conversation_id: Optional[str] = None,
 ) -> ChatResponse:
     check_spend_budgets()
     if "FAIL-ANALYZER" in query:
@@ -1291,13 +1308,26 @@ async def run_unary_chat(
     available = reg.available()
     t_start = time.perf_counter()
 
+    config_sig = compute_tier_config_signature(available)
+
     # Step 1: Context-Aware Completion Cache check - instant return on cache hit
-    cache_key = _completion_key(query, history, strategy, ",".join(m.model_id for m in available))
+    cache_key = _completion_key(
+        query,
+        history,
+        strategy,
+        ",".join(m.model_id for m in available),
+        config_signature=config_sig,
+    )
     cached = completion_cache_get(cache_key)
     cache_source = "exact_cache"
     if not cached and not history:
         q_vec = feature_extractor.extract(query)
-        cached = semantic_cache_search(q_vec, strategy=strategy, threshold=0.985)
+        cached = semantic_cache_search(
+            q_vec,
+            strategy=strategy,
+            threshold=0.985,
+            config_signature=config_sig,
+        )
         if cached:
             cache_source = "semantic_cache"
 
@@ -1404,6 +1434,29 @@ async def run_unary_chat(
     primary_model = bandit_decision.selected_model
     fallback_chain = bandit_decision.fallback_chain
     bandit_routing_lat = (time.perf_counter() - t_route) * 1000.0
+
+    # Sticky Conversation Pinning
+    if conversation_id:
+        try:
+            pin = tiers_store.get_or_set_conversation_pin(conversation_id)
+            if pin and pin.get("tier_id"):
+                pinned_match = None
+                for m in eligible_set.eligible_models:
+                    if m.tier == pin["tier_id"]:
+                        pinned_match = m
+                        break
+                if pinned_match:
+                    primary_model = pinned_match
+                    fallback_chain = [m for m in eligible_set.eligible_models if m.model_id != primary_model.model_id]
+            else:
+                tiers_store.get_or_set_conversation_pin(
+                    conversation_id,
+                    tier_id=primary_model.tier,
+                    model_key=f"{primary_model.provider}:{primary_model.endpoint_model}",
+                    arm_epoch=getattr(primary_model, "arm_epoch", 1) or 1,
+                )
+        except Exception:
+            pass
 
     scores_dict = {
         mid: {
@@ -1571,6 +1624,7 @@ async def run_unary_chat(
             "scores": outcome.scores,
             "vector": x_t,
             "strategy": strategy,
+            "config_signature": config_sig,
         })
     return to_chat_response(outcome)
 
@@ -1584,6 +1638,7 @@ async def iter_chat_sse(
     deadline_ms: Optional[float] = None,
     max_budget_usd: Optional[float] = None,
     session_last_model_id: Optional[str] = None,
+    conversation_id: Optional[str] = None,
 ) -> AsyncIterator[dict]:
     """Yield typed SSE event dicts for `/api/chat/stream` with LinUCB routing and Closed-Loop Learning."""
     check_spend_budgets()
@@ -1595,13 +1650,26 @@ async def iter_chat_sse(
     available = reg.available()
     t_start = time.perf_counter()
 
+    config_sig = compute_tier_config_signature(available)
+
     # Step 1: Context-Aware Completion Cache check - instant return on cache hit
-    cache_key = _completion_key(query, history, strategy, ",".join(m.model_id for m in available))
+    cache_key = _completion_key(
+        query,
+        history,
+        strategy,
+        ",".join(m.model_id for m in available),
+        config_signature=config_sig,
+    )
     cached = completion_cache_get(cache_key)
     cache_source = "exact_cache"
     if not cached and not history:
         q_vec = feature_extractor.extract(query)
-        cached = semantic_cache_search(q_vec, strategy=strategy, threshold=0.985)
+        cached = semantic_cache_search(
+            q_vec,
+            strategy=strategy,
+            threshold=0.985,
+            config_signature=config_sig,
+        )
         if cached:
             cache_source = "semantic_cache"
 
@@ -1715,6 +1783,29 @@ async def iter_chat_sse(
     primary_model = bandit_decision.selected_model
     fallback_chain = bandit_decision.fallback_chain
     bandit_routing_lat = (time.perf_counter() - t_route) * 1000.0
+
+    # Sticky Conversation Pinning
+    if conversation_id:
+        try:
+            pin = tiers_store.get_or_set_conversation_pin(conversation_id)
+            if pin and pin.get("tier_id"):
+                pinned_match = None
+                for m in eligible_set.eligible_models:
+                    if m.tier == pin["tier_id"]:
+                        pinned_match = m
+                        break
+                if pinned_match:
+                    primary_model = pinned_match
+                    fallback_chain = [m for m in eligible_set.eligible_models if m.model_id != primary_model.model_id]
+            else:
+                tiers_store.get_or_set_conversation_pin(
+                    conversation_id,
+                    tier_id=primary_model.tier,
+                    model_key=f"{primary_model.provider}:{primary_model.endpoint_model}",
+                    arm_epoch=getattr(primary_model, "arm_epoch", 1) or 1,
+                )
+        except Exception:
+            pass
 
     scores_dict = {
         mid: {
@@ -1917,5 +2008,6 @@ async def iter_chat_sse(
             "scores": outcome.scores,
             "vector": x_t,
             "strategy": strategy,
+            "config_signature": config_sig,
         })
     yield done_event_payload(outcome)
