@@ -67,7 +67,11 @@ def check_spend_budgets() -> None:
 def compute_cost(model: ModelSpec, result: Optional[LLMResult]) -> Optional[float]:
     if not result:
         return None
-    if result.usage_source in ("unavailable", "estimated", "cache"):
+    if result.usage_source == "cache":
+        return None
+    if result.cost_usd is not None:
+        return float(result.cost_usd)
+    if result.usage_source in ("unavailable", "estimated"):
         return None
     if result.input_tokens is None or result.output_tokens is None:
         return None
@@ -76,6 +80,14 @@ def compute_cost(model: ModelSpec, result: Optional[LLMResult]) -> Optional[floa
         result.input_tokens,
         result.output_tokens,
     )
+
+
+def _compute_analyzer_cost(decision: AnalyzerDecision) -> float:
+    """Compute analyzer cost, ensuring parity between unary and SSE streaming paths."""
+    if decision.answer_mode == "self" and getattr(decision.analyzer_result, "input_tokens", None):
+        c = compute_cost(decision.analyzer_model, decision.analyzer_result)
+        return float(c) if c is not None else 0.000005
+    return 0.0
 
 
 def compute_baseline_cost(
@@ -390,6 +402,8 @@ async def stream_with_fallback(
                             tokens_out=out_tok or 0,
                             reasoning_tokens=chunk.reasoning_tokens,
                             latency_ms=chunk.latency_ms or 0.0,
+                            cost_usd=chunk.cost_usd,
+                            generation_id=chunk.generation_id,
                             usage_source=usage_src,
                             ttft_ms=chunk.ttft_ms,
                             model_id=cand.model_id,
@@ -1345,11 +1359,7 @@ async def run_unary_chat(
     # Step 2: Local classification triage (zero remote LLM latency)
     decision = _get_local_decision(query, history=history, available=available)
     analyzer_lat = decision.analyzer_result.latency_ms
-    analyzer_cost = (
-        compute_cost(decision.analyzer_model, decision.analyzer_result) or 0.000005
-        if decision.answer_mode == "self" and decision.analyzer_result.input_tokens
-        else 0.0
-    )
+    analyzer_cost = _compute_analyzer_cost(decision)
 
     # Step 3: Feature extraction: blend history only when context is required
     x_t = feature_extractor.extract(query, history=history if decision.context_required else None)
@@ -1653,11 +1663,11 @@ async def iter_chat_sse(
     # Step 2: Local classification triage (zero remote LLM latency)
     decision = _get_local_decision(query, history=history, available=available)
     analyzer_lat = decision.analyzer_result.latency_ms
-    analyzer_cost = 0.0
+    analyzer_cost = _compute_analyzer_cost(decision)
 
     yield {
         "event": "analyzer",
-        "info": decision.to_analyzer_info(cost_usd=0.0).model_dump(),
+        "info": decision.to_analyzer_info(cost_usd=analyzer_cost).model_dump(),
     }
 
     # Step 3: Feature extraction

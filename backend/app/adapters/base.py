@@ -15,6 +15,16 @@ from ..schemas import ChatMessage
 class LLMAdapterError(RuntimeError):
     """Base exception for all provider adapter failures."""
 
+    def __init__(
+        self,
+        message: str = "",
+        status_code: Optional[int] = None,
+        retry_after_s: Optional[float] = None,
+    ) -> None:
+        super().__init__(message)
+        self.status_code = status_code
+        self.retry_after_s = retry_after_s
+
 
 class InvalidApiKeyError(LLMAdapterError):
     """HTTP 401 / 403: Provider API key missing, invalid, or unauthorized."""
@@ -60,6 +70,7 @@ class LLMResult:
     raw_response: Optional[Dict[str, Any]] = None
     usage_source: str = "provider"  # "provider" | "unavailable" | "demo" | "estimated"
     ttft_ms: Optional[float] = None  # time to first token in milliseconds
+    generation_id: Optional[str] = None
 
     def __post_init__(self):
         if not self.content and self.text:
@@ -91,6 +102,8 @@ class StreamChunk:
     usage_source: Optional[str] = None
     reasoning_tokens: Optional[int] = None
     ttft_ms: Optional[float] = None
+    cost_usd: Optional[float] = None
+    generation_id: Optional[str] = None
 
 
 # ---------------------------------------------------------------------------
@@ -143,6 +156,8 @@ class LLMAdapter(ABC):
             tokens_in=res.input_tokens,
             tokens_out=res.output_tokens,
             latency_ms=res.latency_ms,
+            cost_usd=res.cost_usd,
+            generation_id=res.generation_id,
         )
 
     async def stream(

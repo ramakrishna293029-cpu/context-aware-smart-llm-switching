@@ -5,9 +5,11 @@ Supports unary generate() and streaming stream_chunks() / stream()
 with reasoning token extraction and comprehensive error taxonomy.
 """
 
+import email.utils
 import json
 import re
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Optional
 
 import httpx
@@ -33,13 +35,85 @@ if TYPE_CHECKING:
 _STATUS_ERRORS = {
     400: InvalidResponseError,
     401: InvalidApiKeyError,
+    402: ProviderUnavailableError,
     403: InvalidApiKeyError,
     404: ModelUnavailableError,
     408: ProviderTimeoutError,
     429: RateLimitError,
+    500: ProviderUnavailableError,
+    502: ProviderUnavailableError,
+    503: ProviderUnavailableError,
+    504: ProviderTimeoutError,
 }
 
 THINK_REGEX = re.compile(r"<think>(.*?)</think>", re.DOTALL)
+
+
+def _parse_retry_after(resp: httpx.Response) -> Optional[float]:
+    """Parse numeric seconds or HTTP-date from Retry-After header."""
+    resp_headers = getattr(resp, "headers", None)
+    if not resp_headers or not hasattr(resp_headers, "get"):
+        return None
+    raw = resp_headers.get("retry-after") or resp_headers.get("Retry-After")
+    if not raw:
+        return None
+    raw = raw.strip()
+    try:
+        val = float(raw)
+        return max(0.0, val)
+    except (ValueError, TypeError):
+        pass
+
+    try:
+        target_dt = email.utils.parsedate_to_datetime(raw)
+        if target_dt is not None:
+            if target_dt.tzinfo is None:
+                target_dt = target_dt.replace(tzinfo=timezone.utc)
+            now = datetime.now(timezone.utc)
+            diff = (target_dt - now).total_seconds()
+            return max(0.0, diff)
+    except Exception:
+        pass
+
+    return None
+
+
+def _error_from_sse_chunk(model: "ModelSpec", error_val: Any) -> LLMAdapterError:
+    """Map mid-stream SSE error payload to typed LLMAdapterError."""
+    code: Optional[int] = None
+    msg: str = ""
+    if isinstance(error_val, dict):
+        raw_code = error_val.get("code") or error_val.get("status") or error_val.get("status_code")
+        msg = str(error_val.get("message") or error_val)
+        if raw_code is not None:
+            try:
+                code = int(raw_code)
+            except (ValueError, TypeError):
+                code = None
+    else:
+        msg = str(error_val)
+
+    if code == 400:
+        cls = InvalidResponseError
+    elif code in (401, 403):
+        cls = InvalidApiKeyError
+    elif code == 402:
+        cls = ProviderUnavailableError
+    elif code == 404:
+        cls = ModelUnavailableError
+    elif code in (408, 504):
+        cls = ProviderTimeoutError
+    elif code == 429:
+        cls = RateLimitError
+    elif code in (500, 502, 503):
+        cls = ProviderUnavailableError
+    else:
+        cls = ProviderUnavailableError
+
+    return cls(
+        f"Provider '{model.provider}' ({model.endpoint_model}) stream error: {msg}",
+        status_code=code,
+    )
 
 
 def _build_url(model: "ModelSpec") -> str:
@@ -81,6 +155,12 @@ def _payload(
     }
     if json_mode:
         body["response_format"] = {"type": "json_object"}
+    if stream:
+        is_openrouter = model.provider == "openrouter" or "openrouter" in (model.base_url or "").lower()
+        if not is_openrouter:
+            body["stream_options"] = {"include_usage": True}
+        else:
+            body.pop("stream_options", None)
     return body
 
 
@@ -88,12 +168,25 @@ def _error_from_response(model: "ModelSpec", resp: httpx.Response) -> LLMAdapter
     body = ""
     try:
         data = resp.json()
-        body = data.get("error", {}).get("message", "") or resp.text[:250]
+        if isinstance(data, dict):
+            err_obj = data.get("error")
+            if isinstance(err_obj, dict):
+                body = err_obj.get("message", "") or resp.text[:250]
+            elif isinstance(err_obj, str):
+                body = err_obj
+            else:
+                body = resp.text[:250]
+        else:
+            body = resp.text[:250]
     except Exception:
         body = resp.text[:250]
 
     error_cls = _STATUS_ERRORS.get(resp.status_code, ProviderUnavailableError)
-    return error_cls(f"Provider '{model.provider}' ({model.endpoint_model}): HTTP {resp.status_code} - {body}")
+    return error_cls(
+        f"Provider '{model.provider}' ({model.endpoint_model}): HTTP {resp.status_code} - {body}",
+        status_code=resp.status_code,
+        retry_after_s=_parse_retry_after(resp),
+    )
 
 
 def _extract_reasoning_and_content(raw_text: str) -> tuple[str, Optional[str]]:
@@ -202,7 +295,19 @@ class OpenAICompatibleAdapter(LLMAdapter):
                 f"Provider '{model.provider}' returned unparseable response: {resp.text[:200]}"
             ) from exc
 
-        usage_source = "provider" if (input_tokens or output_tokens) else "unavailable"
+        resp_headers = getattr(resp, "headers", None)
+        header_gen_id = resp_headers.get("x-generation-id") if resp_headers is not None and hasattr(resp_headers, "get") else None
+        generation_id = data.get("id") or header_gen_id
+        raw_cost = usage.get("cost")
+        cost_usd: Optional[float] = None
+        if raw_cost is not None:
+            try:
+                cost_usd = float(raw_cost)
+            except (ValueError, TypeError):
+                cost_usd = None
+
+        has_usage = bool(input_tokens or output_tokens or cost_usd is not None)
+        usage_source = "provider" if has_usage else "unavailable"
         result = LLMResult(
             content=content,
             text=content,
@@ -213,6 +318,8 @@ class OpenAICompatibleAdapter(LLMAdapter):
             tokens_out=output_tokens,
             reasoning_tokens=reasoning_tokens,
             latency_ms=latency_ms,
+            cost_usd=cost_usd,
+            generation_id=generation_id,
             model_id=model.model_id,
             raw_response=data,
             usage_source=usage_source,
@@ -238,6 +345,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
         full_content_parts: List[str] = []
         full_reasoning_parts: List[str] = []
         usage: Dict[str, Any] = {}
+        generation_id: Optional[str] = None
 
         in_think_block = False
 
@@ -247,6 +355,9 @@ class OpenAICompatibleAdapter(LLMAdapter):
                     if resp.status_code != 200:
                         await resp.aread()
                         raise _error_from_response(model, resp)
+
+                    resp_headers = getattr(resp, "headers", None)
+                    generation_id = resp_headers.get("x-generation-id") if resp_headers is not None and hasattr(resp_headers, "get") else None
 
                     async for line in resp.aiter_lines():
                         line = line.strip()
@@ -262,7 +373,15 @@ class OpenAICompatibleAdapter(LLMAdapter):
                         except json.JSONDecodeError:
                             continue
 
-                        choices = chunk.get("choices", [])
+                        if isinstance(chunk, dict):
+                            if chunk.get("error"):
+                                raise _error_from_sse_chunk(model, chunk["error"])
+                            if chunk.get("id"):
+                                generation_id = chunk["id"]
+                            if "usage" in chunk and chunk["usage"]:
+                                usage = chunk["usage"]
+
+                        choices = chunk.get("choices", []) if isinstance(chunk, dict) else []
                         if choices:
                             delta = choices[0].get("delta", {})
 
@@ -305,14 +424,12 @@ class OpenAICompatibleAdapter(LLMAdapter):
                                     full_content_parts.append(content_delta)
                                     yield StreamChunk(text=content_delta, raw_chunk=chunk)
 
-                        if "usage" in chunk and chunk["usage"]:
-                            usage = chunk["usage"]
-
-        except (httpx.HTTPError, ProviderUnavailableError, ProviderTimeoutError):
+        except httpx.HTTPError:
             if not full_content_parts and not full_reasoning_parts:
                 raise
             # Fallback to non-streaming generate if stream connection fails midway
             res = await self.generate(model, messages, **kwargs)
+            self._last_result = res
             already_sent = "".join(full_content_parts)
             already_reasoning = "".join(full_reasoning_parts)
             if res.reasoning_content and not full_reasoning_parts:
@@ -338,6 +455,8 @@ class OpenAICompatibleAdapter(LLMAdapter):
                 tokens_in=res.input_tokens,
                 tokens_out=res.output_tokens,
                 latency_ms=res.latency_ms,
+                cost_usd=res.cost_usd,
+                generation_id=res.generation_id,
             )
             return
 
@@ -345,10 +464,26 @@ class OpenAICompatibleAdapter(LLMAdapter):
         final_text = "".join(full_content_parts)
         final_reasoning = "".join(full_reasoning_parts) if full_reasoning_parts else None
 
-        has_usage = bool(usage.get("prompt_tokens") or usage.get("completion_tokens"))
-        input_tokens = usage.get("prompt_tokens") if has_usage else None
-        output_tokens = usage.get("completion_tokens") if has_usage else None
-        reasoning_tokens = usage.get("completion_tokens_details", {}).get("reasoning_tokens")
+        raw_cost = usage.get("cost") if isinstance(usage, dict) else None
+        cost_usd: Optional[float] = None
+        if raw_cost is not None:
+            try:
+                cost_usd = float(raw_cost)
+            except (ValueError, TypeError):
+                cost_usd = None
+
+        has_usage = bool(
+            (usage.get("prompt_tokens") if isinstance(usage, dict) else None)
+            or (usage.get("completion_tokens") if isinstance(usage, dict) else None)
+            or cost_usd is not None
+        )
+        input_tokens = usage.get("prompt_tokens") if isinstance(usage, dict) else None
+        output_tokens = usage.get("completion_tokens") if isinstance(usage, dict) else None
+        reasoning_tokens = (
+            usage.get("completion_tokens_details", {}).get("reasoning_tokens")
+            if isinstance(usage, dict)
+            else None
+        )
         usage_source = "provider" if has_usage else "unavailable"
 
         result = LLMResult(
@@ -361,6 +496,8 @@ class OpenAICompatibleAdapter(LLMAdapter):
             tokens_out=output_tokens or 0,
             reasoning_tokens=reasoning_tokens,
             latency_ms=total_latency_ms,
+            cost_usd=cost_usd,
+            generation_id=generation_id,
             model_id=model.model_id,
             usage_source=usage_source,
             ttft_ms=ttft_ms or total_latency_ms,
@@ -376,6 +513,8 @@ class OpenAICompatibleAdapter(LLMAdapter):
             usage_source=usage_source,
             reasoning_tokens=reasoning_tokens,
             ttft_ms=ttft_ms or total_latency_ms,
+            cost_usd=cost_usd,
+            generation_id=generation_id,
         )
 
     async def stream(
