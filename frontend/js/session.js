@@ -10,6 +10,8 @@
  * - Reactive change notification hooks for fluid UI updates.
  */
 
+let _activeSessionManagerInstance = null;
+
 class SessionManager {
   static SESSIONS_KEY = "smart_llm_sessions";
   static ACTIVE_KEY = "smart_llm_active_session";
@@ -18,6 +20,7 @@ class SessionManager {
    * Initializes the session manager, loading existing sessions or bootstrapping a fresh one.
    */
   constructor() {
+    _activeSessionManagerInstance = this;
     /** @type {Array<Object>} */
     this.sessions = [];
     /** @type {string|null} */
@@ -282,6 +285,28 @@ class SessionManager {
       }
     }
     return null;
+  }
+
+  /**
+   * Returns the tier of the last active turn in the current session, or "tier_1".
+   * @returns {string}
+   */
+  getLastTier() {
+    const active = this.getActive();
+    if (!active || !Array.isArray(active.messages)) return "tier_1";
+    for (let i = active.messages.length - 1; i >= 0; i--) {
+      const m = active.messages[i];
+      if (m.role === "assistant") {
+        const raw = m.tier || m.selected_tier || m.routed_tier || m.meta?.tier || m.meta?.selected_tier || m.meta?.routed_tier || m.meta?.tier_id;
+        if (typeof raw === "string" && raw.trim()) {
+          const cleaned = raw.trim().toLowerCase();
+          const match = cleaned.match(/(?:tier[_\s-]*|t)(\d+)/i);
+          if (match) return `tier_${match[1]}`;
+          return cleaned.startsWith("tier_") ? cleaned : `tier_${cleaned}`;
+        }
+      }
+    }
+    return "tier_1";
   }
 
   /**
@@ -777,6 +802,21 @@ class SessionManager {
     return null;
   }
 }
+
+export function getActiveSessionManager() {
+  if (!_activeSessionManagerInstance) {
+    _activeSessionManagerInstance = new SessionManager();
+  }
+  return _activeSessionManagerInstance;
+}
+
+export const sessionManager = new Proxy({}, {
+  get(target, prop) {
+    const inst = getActiveSessionManager();
+    const val = inst[prop];
+    return typeof val === "function" ? val.bind(inst) : val;
+  },
+});
 
 export { SessionManager };
 export default SessionManager;

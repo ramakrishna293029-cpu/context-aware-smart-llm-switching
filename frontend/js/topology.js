@@ -26,9 +26,11 @@ const STRATEGY_DISPLAY = {
 
 function formatQuietStatus() {
   const strat = STRATEGY_DISPLAY[AppStore.strategy || "balanced"] || "Balanced";
-  const count = (Array.isArray(AppStore.models)
-    ? AppStore.models.filter((m) => m.tier && m.tier !== "analyzer").length
-    : 0) || 6;
+  const count = (Array.isArray(AppStore.tiers) && AppStore.tiers.length > 0)
+    ? AppStore.tiers.length
+    : (Array.isArray(AppStore.models)
+      ? AppStore.models.filter((m) => m.tier && m.tier !== "analyzer").length
+      : 0) || 6;
   return `Auto · ${strat} · ${count} ready`;
 }
 
@@ -36,6 +38,32 @@ export function formatTierDisplay(tier) {
   const norm = normalizeTierKey(tier);
   const spec = getTierSpec(norm);
   return `${formatTierName(norm)}: ${spec.model} (${spec.role})`;
+}
+
+export function getActiveTiersList() {
+  if (Array.isArray(AppStore.tiers) && AppStore.tiers.length > 0) {
+    return AppStore.tiers.map((t, idx) => {
+      const tierId = t.tier_id || `tier_${idx + 1}`;
+      const numMatch = String(tierId).match(/(?:tier[_\s-]*|t)?(\d+)/i);
+      const tierNum = numMatch ? parseInt(numMatch[1], 10) : idx + 1;
+      return {
+        tierKey: tierId,
+        tierNum,
+        badge: `T${tierNum}`,
+        name: t.display_label || `Tier ${tierNum}`,
+        endpoint_model: t.endpoint_model || t.model_id || "default",
+        role: t.display_label || t.specialty_focus || `Tier ${tierNum}`,
+      };
+    });
+  }
+  return Object.keys(DEFAULT_TIER_SUMMARY).map((k, idx) => ({
+    tierKey: k,
+    tierNum: idx + 1,
+    badge: `T${idx + 1}`,
+    name: `Tier ${idx + 1}`,
+    endpoint_model: DEFAULT_TIER_SUMMARY[k].model,
+    role: DEFAULT_TIER_SUMMARY[k].role,
+  }));
 }
 
 function getTierSpec(normTier) {
@@ -50,26 +78,72 @@ function getTierSpec(normTier) {
       role: found.role || fallback.role || "Tier",
     };
   }
+  const storeTier = Array.isArray(AppStore.tiers)
+    ? AppStore.tiers.find((t) => normalizeTierKey(t.tier_id) === normTier)
+    : null;
+  if (storeTier) {
+    return {
+      model: shortModelName(storeTier.endpoint_model || storeTier.model_id || normTier),
+      priceIn: Number(storeTier.input_price_per_1m ?? fallback.priceIn),
+      latency: Math.round(Number(storeTier.avg_latency_ms ?? fallback.latency)),
+      role: storeTier.display_label || storeTier.specialty_focus || fallback.role || "Tier",
+    };
+  }
   return fallback;
 }
 
+export function renderPipelinePills(activeTierKey = null) {
+  const container = $("pipeline-node-pills");
+  if (!container) return;
+
+  const anNode = $("pnode-analyzer");
+  const anHtml = anNode
+    ? anNode.outerHTML
+    : '<span id="pnode-analyzer" class="pnode">Analyzer <span id="pnode-analyzer-state">Ready</span></span>';
+  const flowHtml = '<span id="pipeline-flow-connector" class="sr-only">to</span>';
+
+  const tiers = getActiveTiersList();
+  const pillsHtml = tiers.map((t) => {
+    const isSel = activeTierKey && normalizeTierKey(activeTierKey) === t.tierKey;
+    const selClass = isSel ? " is-selected" : "";
+    return `<button id="pnode-${t.tierKey}" type="button" class="pnode pnode-clickable${selClass}" data-tier="${t.tierKey}" title="Inspect ${escapeHtml(t.name)} in Models">${escapeHtml(t.badge)}</button>`;
+  }).join("\n");
+
+  const addBtnHtml = '<button id="topology-add-tier-btn" type="button" class="topology-add-tier-btn" aria-label="Add new tier" title="Add Tier">+</button>';
+
+  container.innerHTML = `${anHtml}\n${flowHtml}\n${pillsHtml}\n${addBtnHtml}`;
+}
+
 export function renderDrawerSpecs(activeTierKey = null) {
-  for (let i = 1; i <= 6; i++) {
-    const tierKey = `tier_${i}`;
-    const card = $(`dnode-${tierKey}`);
-    if (!card) continue;
-    const spec = getTierSpec(tierKey);
-    const isSel = activeTierKey && normalizeTierKey(activeTierKey) === tierKey;
-    card.classList.toggle("is-selected", Boolean(isSel));
-    card.innerHTML = `
-      <div class="drawer-tier-top">
-        <span class="tier-pill" data-tier="${tierKey}">T${i}</span>
-        <span class="text-muted">${escapeHtml(spec.role)}</span>
-      </div>
-      <div class="drawer-tier-model">${escapeHtml(spec.model)}</div>
-      <div class="drawer-tier-stats">$${spec.priceIn.toFixed(3)}/1M &middot; ${spec.latency} ms</div>
+  const grid = $("ribbon-drawer-grid") || $(".ribbon-drawer-grid");
+  if (!grid) return;
+
+  const tiers = getActiveTiersList();
+  const cardsHtml = tiers.map((t) => {
+    const spec = getTierSpec(t.tierKey);
+    const isSel = activeTierKey && normalizeTierKey(activeTierKey) === t.tierKey;
+    const selClass = isSel ? " is-selected" : "";
+    const hueIdx = (t.tierNum - 1) % 8;
+    return `
+      <button id="dnode-${t.tierKey}" type="button" class="drawer-tier-spec${selClass}" data-tier="${t.tierKey}">
+        <div class="drawer-tier-top">
+          <span class="tier-pill tier-hue-${hueIdx}" data-tier="${t.tierKey}">${escapeHtml(t.badge)}</span>
+          <span class="text-muted">${escapeHtml(spec.role)}</span>
+        </div>
+        <div class="drawer-tier-model">${escapeHtml(spec.model)}</div>
+        <div class="drawer-tier-stats">$${spec.priceIn.toFixed(3)}/1M &middot; ${spec.latency} ms</div>
+      </button>
     `;
-  }
+  }).join("\n");
+
+  const addCardHtml = `
+    <button id="drawer-add-tier-btn" type="button" class="drawer-add-tier-card" aria-label="Add new tier" title="Add Tier">
+      <span class="topology-add-tier-btn">+</span>
+      <span>Add Tier</span>
+    </button>
+  `;
+
+  grid.innerHTML = `${cardsHtml}\n${addCardHtml}`;
 }
 
 function clearTierStates() {
@@ -79,6 +153,7 @@ function clearTierStates() {
 }
 
 export function resetPipelineRibbon() {
+  renderPipelinePills(null);
   clearTierStates();
   const dot = $("pipeline-status-dot");
   if (dot) dot.className = "pipeline-status-dot";
@@ -119,7 +194,10 @@ export function updatePipelineAnalyzerResult(info) {
   }
   const msg = $("pipeline-status-msg");
   if (msg && info) {
-    msg.textContent = `Detected ${info.task_type || "general"} (${info.complexity || "medium"}) — ranking 6 tiers`;
+    const count = (Array.isArray(AppStore.tiers) && AppStore.tiers.length > 0)
+      ? AppStore.tiers.length
+      : 6;
+    msg.textContent = `Detected ${info.task_type || "general"} (${info.complexity || "medium"}) — ranking ${count} tiers`;
   }
 }
 
@@ -129,7 +207,11 @@ export function updatePipelineRouting(data) {
   const dot = $("pipeline-status-dot");
   if (dot) dot.className = "pipeline-status-dot routing";
 
-  const node = $(`pnode-${tierKey}`);
+  let node = $(`pnode-${tierKey}`);
+  if (!node) {
+    renderPipelinePills(tierKey);
+    node = $(`pnode-${tierKey}`);
+  }
   if (node) node.classList.add("is-active");
 
   const msg = $("pipeline-status-msg");
@@ -147,7 +229,11 @@ export function updatePipelineDone(data) {
   if (dot) dot.className = "pipeline-status-dot done";
 
   const escalated = Boolean(data?.escalated || data?.escalation_used);
-  const node = $(`pnode-${tierKey}`);
+  let node = $(`pnode-${tierKey}`);
+  if (!node) {
+    renderPipelinePills(tierKey);
+    node = $(`pnode-${tierKey}`);
+  }
   if (node) {
     node.classList.add(escalated ? "is-escalated" : "is-selected");
   }
@@ -184,6 +270,9 @@ export function setupRibbonToggle() {
   if (_wired || typeof document === "undefined") return;
   _wired = true;
 
+  renderPipelinePills(null);
+  renderDrawerSpecs(null);
+
   const btn = $("ribbon-toggle-btn");
   const drawer = $("ribbon-drawer");
   if (btn && drawer) {
@@ -196,6 +285,12 @@ export function setupRibbonToggle() {
   }
 
   document.addEventListener("click", (e) => {
+    const addBtn = e.target.closest("#topology-add-tier-btn, #drawer-add-tier-btn, .topology-add-tier-btn, .drawer-add-tier-card");
+    if (addBtn) {
+      emitAppEvent("navigate:registry", { action: "add_tier" });
+      return;
+    }
+
     const tierBtn = e.target.closest(".pnode-clickable[data-tier], .drawer-tier-spec[data-tier]");
     if (!tierBtn) return;
     const tier = tierBtn.getAttribute("data-tier");
@@ -204,23 +299,34 @@ export function setupRibbonToggle() {
     }
   });
 
-  subscribeStore("models", () => {
+  subscribeStore("tiers", () => {
+    renderPipelinePills(null);
     renderDrawerSpecs(null);
     if (!AppStore.isStreaming) {
       const msg = $("pipeline-status-msg");
       if (msg) msg.textContent = formatQuietStatus();
     }
   });
+
+  subscribeStore("models", () => {
+    renderPipelinePills(null);
+    renderDrawerSpecs(null);
+    if (!AppStore.isStreaming) {
+      const msg = $("pipeline-status-msg");
+      if (msg) msg.textContent = formatQuietStatus();
+    }
+  });
+
   subscribeStore("strategy", () => {
     if (!AppStore.isStreaming) {
       const msg = $("pipeline-status-msg");
       if (msg) msg.textContent = formatQuietStatus();
     }
   });
+
   subscribeStore("allowAutoFallback", ({ value }) => {
     if (value === false) {
       $("pipeline-escalation-pill")?.classList.add("hidden");
     }
   });
-  renderDrawerSpecs(null);
 }

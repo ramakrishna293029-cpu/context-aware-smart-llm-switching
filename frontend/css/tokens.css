@@ -84,6 +84,24 @@
     --tier-6: oklch(0.78 0.145 65);
     --tier-6-bg: oklch(0.78 0.145 65 / 0.14);
 
+    /* Dynamic Tier Hues (tier-hue-0 through tier-hue-7) */
+    --tier-hue-0: oklch(0.75 0.065 230);
+    --tier-hue-0-bg: oklch(0.75 0.065 230 / 0.14);
+    --tier-hue-1: oklch(0.76 0.135 152);
+    --tier-hue-1-bg: oklch(0.76 0.135 152 / 0.14);
+    --tier-hue-2: oklch(0.80 0.135 78);
+    --tier-hue-2-bg: oklch(0.80 0.135 78 / 0.14);
+    --tier-hue-3: oklch(0.75 0.130 36);
+    --tier-hue-3-bg: oklch(0.75 0.130 36 / 0.14);
+    --tier-hue-4: oklch(0.76 0.130 290);
+    --tier-hue-4-bg: oklch(0.76 0.130 290 / 0.14);
+    --tier-hue-5: oklch(0.78 0.145 65);
+    --tier-hue-5-bg: oklch(0.78 0.145 65 / 0.14);
+    --tier-hue-6: oklch(0.76 0.140 335);
+    --tier-hue-6-bg: oklch(0.76 0.140 335 / 0.14);
+    --tier-hue-7: oklch(0.76 0.110 195);
+    --tier-hue-7-bg: oklch(0.76 0.110 195 / 0.14);
+
     /* Shadows */
     --shadow-xs: 0 1px 2px rgba(0, 0, 0, 0.24);
     --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.28);
@@ -184,6 +202,24 @@
     --tier-5-bg: oklch(0.47 0.160 286 / 0.10);
     --tier-6: oklch(0.49 0.110 56);
     --tier-6-bg: oklch(0.49 0.110 56 / 0.10);
+
+    /* Dynamic Tier Hues (tier-hue-0 through tier-hue-7) */
+    --tier-hue-0: oklch(0.48 0.070 232);
+    --tier-hue-0-bg: oklch(0.48 0.070 232 / 0.10);
+    --tier-hue-1: oklch(0.47 0.115 152);
+    --tier-hue-1-bg: oklch(0.47 0.115 152 / 0.10);
+    --tier-hue-2: oklch(0.49 0.095 76);
+    --tier-hue-2-bg: oklch(0.49 0.095 76 / 0.10);
+    --tier-hue-3: oklch(0.50 0.145 36);
+    --tier-hue-3-bg: oklch(0.50 0.145 36 / 0.10);
+    --tier-hue-4: oklch(0.47 0.160 286);
+    --tier-hue-4-bg: oklch(0.47 0.160 286 / 0.10);
+    --tier-hue-5: oklch(0.49 0.110 56);
+    --tier-hue-5-bg: oklch(0.49 0.110 56 / 0.10);
+    --tier-hue-6: oklch(0.48 0.150 335);
+    --tier-hue-6-bg: oklch(0.48 0.150 335 / 0.10);
+    --tier-hue-7: oklch(0.47 0.120 195);
+    --tier-hue-7-bg: oklch(0.47 0.120 195 / 0.10);
 
     --shadow-xs: 0 1px 2px rgba(31, 30, 28, 0.05);
     --shadow-sm: 0 2px 8px rgba(31, 30, 28, 0.06);

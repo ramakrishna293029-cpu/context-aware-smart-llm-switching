@@ -113,4 +113,51 @@ export function runBenchmark(payload = null) {
   });
 }
 
+export function getTiers() {
+  return requestJson("/api/tiers");
+}
+
+export function addTier(data = {}) {
+  return requestJson("/api/tiers", {
+    method: "POST",
+    body: JSON.stringify(data),
+  });
+}
+
+export function assignTierModel(tierId, data = {}) {
+  return requestJson(`/api/tiers/${encodeURIComponent(tierId)}`, {
+    method: "PUT",
+    body: JSON.stringify(data),
+  });
+}
+
+export function deleteTier(tierId) {
+  return requestJson(`/api/tiers/${encodeURIComponent(tierId)}`, {
+    method: "DELETE",
+  });
+}
+
+export function restoreTier(tierId) {
+  return requestJson(`/api/tiers/${encodeURIComponent(tierId)}/restore`, {
+    method: "POST",
+  });
+}
+
+export function reorderTiers(tierIds = []) {
+  return requestJson("/api/tiers/reorder", {
+    method: "POST",
+    body: JSON.stringify({ ordered_tier_ids: tierIds }),
+  });
+}
+
+export function syncOpenRouterCatalog() {
+  return requestJson("/api/openrouter/sync", {
+    method: "POST",
+  });
+}
+
+export function fetchOpenRouterCredits() {
+  return requestJson("/api/openrouter/credits");
+}
+
 export { apiFetch };

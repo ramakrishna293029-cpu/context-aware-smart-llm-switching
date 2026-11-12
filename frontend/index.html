@@ -207,15 +207,9 @@
               </div>
 
               <div class="pipeline-controls">
-                <div class="pipeline-node-pills" aria-label="Active routing tiers">
+                <div id="pipeline-node-pills" class="pipeline-node-pills" aria-label="Active routing tiers">
                   <span id="pnode-analyzer" class="pnode">Analyzer <span id="pnode-analyzer-state">Ready</span></span>
                   <span id="pipeline-flow-connector" class="sr-only">to</span>
-                  <button id="pnode-tier_1" type="button" class="pnode pnode-clickable" data-tier="tier_1" title="Inspect Tier 1 in Models">T1</button>
-                  <button id="pnode-tier_2" type="button" class="pnode pnode-clickable" data-tier="tier_2" title="Inspect Tier 2 in Models">T2</button>
-                  <button id="pnode-tier_3" type="button" class="pnode pnode-clickable" data-tier="tier_3" title="Inspect Tier 3 in Models">T3</button>
-                  <button id="pnode-tier_4" type="button" class="pnode pnode-clickable" data-tier="tier_4" title="Inspect Tier 4 in Models">T4</button>
-                  <button id="pnode-tier_5" type="button" class="pnode pnode-clickable" data-tier="tier_5" title="Inspect Tier 5 in Models">T5</button>
-                  <button id="pnode-tier_6" type="button" class="pnode pnode-clickable" data-tier="tier_6" title="Inspect Tier 6 in Models">T6</button>
                 </div>
 
                 <button id="ribbon-toggle-btn" type="button" class="ribbon-toggle-btn" aria-expanded="false" aria-controls="ribbon-drawer">
@@ -227,14 +221,7 @@
 
             <div id="ribbon-drawer" class="ribbon-drawer" aria-hidden="true">
               <div class="ribbon-drawer-inner">
-                <div class="ribbon-drawer-grid">
-                  <button id="dnode-tier_1" type="button" class="drawer-tier-spec" data-tier="tier_1"></button>
-                  <button id="dnode-tier_2" type="button" class="drawer-tier-spec" data-tier="tier_2"></button>
-                  <button id="dnode-tier_3" type="button" class="drawer-tier-spec" data-tier="tier_3"></button>
-                  <button id="dnode-tier_4" type="button" class="drawer-tier-spec" data-tier="tier_4"></button>
-                  <button id="dnode-tier_5" type="button" class="drawer-tier-spec" data-tier="tier_5"></button>
-                  <button id="dnode-tier_6" type="button" class="drawer-tier-spec" data-tier="tier_6"></button>
-                </div>
+                <div id="ribbon-drawer-grid" class="ribbon-drawer-grid"></div>
               </div>
             </div>
           </div>
@@ -356,7 +343,7 @@
               <div class="metric-card">
                 <span class="metric-label">Active Models</span>
                 <span id="reg-total-models" class="metric-value">--</span>
-                <span class="metric-sub">Across 6 adaptive tiers</span>
+                <span id="reg-tiers-sub" class="metric-sub">Across dynamic tiers</span>
               </div>
               <div class="metric-card">
                 <span class="metric-label">Input Price Range</span>
@@ -651,7 +638,7 @@
         <button type="button" class="settings-tab" data-tab="openrouter" role="tab" aria-selected="false">OpenRouter</button>
         <button type="button" class="settings-tab" data-tab="openai" role="tab" aria-selected="false">OpenAI</button>
         <button type="button" class="settings-tab" data-tab="custom" role="tab" aria-selected="false">Custom URL</button>
-        <button type="button" class="settings-tab" data-tab="tiers" role="tab" aria-selected="false">Tier Pinning &amp; Privacy</button>
+        <button type="button" class="settings-tab" data-tab="tiers" role="tab" aria-selected="false">Privacy &amp; Routing Prefs</button>
       </div>
 
       <!-- Gemini Tab -->
@@ -665,20 +652,6 @@
               <button id="test-btn-gemini" type="button" class="btn-secondary btn-sm btn-test-conn" data-provider="gemini">Test</button>
             </div>
             <span id="status-gemini-test" class="status-test-badge">Not tested yet</span>
-          </div>
-          <div class="form-grid-2">
-            <div class="form-field">
-              <label for="model-gemini-tier1">Tier 1 Model ID</label>
-              <input id="model-gemini-tier1" type="text" class="form-input" />
-            </div>
-            <div class="form-field">
-              <label for="model-gemini-tier3">Tier 3 Model ID</label>
-              <input id="model-gemini-tier3" type="text" class="form-input" />
-            </div>
-            <div class="form-field">
-              <label for="model-gemini-tier6">Tier 6 Frontier Model ID</label>
-              <input id="model-gemini-tier6" type="text" class="form-input" />
-            </div>
           </div>
         </div>
       </div>
@@ -695,20 +668,6 @@
             </div>
             <span id="status-groq-test" class="status-test-badge">Not tested yet</span>
           </div>
-          <div class="form-grid-2">
-            <div class="form-field">
-              <label for="model-groq-tier2">Tier 2 Fast Chat Model</label>
-              <input id="model-groq-tier2" type="text" class="form-input" />
-            </div>
-            <div class="form-field">
-              <label for="model-groq-tier4">Tier 4 Code &amp; Tech Model</label>
-              <input id="model-groq-tier4" type="text" class="form-input" />
-            </div>
-            <div class="form-field">
-              <label for="model-groq-tier5">Tier 5 Complex Synthesis Model</label>
-              <input id="model-groq-tier5" type="text" class="form-input" />
-            </div>
-          </div>
         </div>
       </div>
 
@@ -723,6 +682,18 @@
               <button id="test-btn-openrouter" type="button" class="btn-secondary btn-sm btn-test-conn" data-provider="openrouter">Test</button>
             </div>
             <span id="status-openrouter-test" class="status-test-badge">Not tested yet</span>
+          </div>
+          <div class="form-field">
+            <label>Catalog &amp; Credits</label>
+            <div class="form-input-row">
+              <button id="btn-sync-openrouter" type="button" class="btn-secondary btn-sm">Sync Models</button>
+              <button id="btn-check-openrouter-credits" type="button" class="btn-secondary btn-sm">Check Credits</button>
+              <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">OpenRouter Keys</a>
+            </div>
+            <div class="form-input-row">
+              <span id="status-openrouter-sync" class="status-test-badge">Catalog idle</span>
+              <span id="status-openrouter-credits" class="text-muted">Credits: --</span>
+            </div>
           </div>
         </div>
       </div>
@@ -765,21 +736,8 @@
         </div>
       </div>
 
-      <!-- Tiers & Privacy Tab -->
+      <!-- Privacy & Routing Preferences Tab -->
       <div id="tab-tiers" class="settings-panel" role="tabpanel">
-        <div class="form-section">
-          <div class="form-section-title">Pin Exact Models per Tier (Optional)</div>
-          <p class="form-hint">Leave blank for default dynamic tier assignments.</p>
-          <div class="form-grid-2">
-            <div class="form-field"><label for="override-tier1">Tier 1 Pin</label><input id="override-tier1" type="text" class="form-input" placeholder="Default T1" /></div>
-            <div class="form-field"><label for="override-tier2">Tier 2 Pin</label><input id="override-tier2" type="text" class="form-input" placeholder="Default T2" /></div>
-            <div class="form-field"><label for="override-tier3">Tier 3 Pin</label><input id="override-tier3" type="text" class="form-input" placeholder="Default T3" /></div>
-            <div class="form-field"><label for="override-tier4">Tier 4 Pin</label><input id="override-tier4" type="text" class="form-input" placeholder="Default T4" /></div>
-            <div class="form-field"><label for="override-tier5">Tier 5 Pin</label><input id="override-tier5" type="text" class="form-input" placeholder="Default T5" /></div>
-            <div class="form-field"><label for="override-tier6">Tier 6 Pin</label><input id="override-tier6" type="text" class="form-input" placeholder="Default T6" /></div>
-          </div>
-        </div>
-
         <div class="form-section">
           <div class="form-section-title">Key Storage &amp; Fallback Behavior</div>
           <div class="toggle-row">

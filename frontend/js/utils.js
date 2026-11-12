@@ -4,6 +4,10 @@
  * clipboard delegation, and accessible undo toasts.
  */
 
+import { AppStore } from "./store.js";
+import { sessionManager } from "./session.js";
+import { CANONICAL_FALLBACK_MODELS } from "./registry.js";
+
 export const $ = (id) => {
   if (!id) return null;
   if (typeof id !== "string") return id;
@@ -391,20 +395,132 @@ export function initPointerFeedback(root = document) {
   }, { passive: true });
 }
 
+/**
+ * Applies tier-hue-0..7 CSS class and data-tier-hue attribute without inline styles.
+ * @param {HTMLElement} element
+ * @param {number|string|Object} tierIndexOrKey
+ */
+export function applyTierHue(element, tierIndexOrKey) {
+  if (!element || !element.classList) return;
+  for (let i = 0; i < 8; i++) {
+    element.classList.remove(`tier-hue-${i}`);
+  }
+  let num = 1;
+  if (typeof tierIndexOrKey === "number" && Number.isFinite(tierIndexOrKey)) {
+    num = tierIndexOrKey >= 1 ? tierIndexOrKey : 1;
+  } else if (typeof tierIndexOrKey === "string") {
+    const m = tierIndexOrKey.match(/(?:tier[_\s-]*|t)?(\d+)/i);
+    if (m) {
+      num = parseInt(m[1], 10);
+    }
+  } else if (tierIndexOrKey && typeof tierIndexOrKey === "object") {
+    const raw = tierIndexOrKey.tier_order || tierIndexOrKey.tier_id || tierIndexOrKey.tier;
+    return applyTierHue(element, raw);
+  }
+  const idx = Math.max(0, (num - 1) % 8);
+  element.classList.add(`tier-hue-${idx}`);
+  element.dataset.tierHue = String(idx);
+}
+
+/**
+ * Builds HTML for a tier badge pill using CSS classes without inline styles.
+ * @param {string} tierKey
+ * @param {string} [label]
+ * @param {Object} [options]
+ * @returns {string}
+ */
+export function buildTierPillHtml(tierKey, label = "", options = {}) {
+  const norm = normalizeTierKey(tierKey);
+  const m = norm.match(/^tier_(\d+)$/);
+  const num = m ? parseInt(m[1], 10) : 1;
+  const idx = (num - 1) % 8;
+  const displayLabel = label || formatTierBadge(norm);
+  const extraClasses = options.extraClasses ? ` ${options.extraClasses}` : "";
+  const attrs = options.attrs ? ` ${options.attrs}` : "";
+  return `<span class="tier-pill tier-hue-${idx}${extraClasses}" data-tier="${norm}" data-tier-hue="${idx}"${attrs}>${escapeHtml(displayLabel)}</span>`;
+}
+
 export function normalizeTierKey(rawTier) {
   if (!rawTier) return "tier_1";
   const val = typeof rawTier === "object"
-    ? (rawTier.tier || rawTier.target_tier || rawTier.model_id || rawTier.name || "")
+    ? (rawTier.tier_id || rawTier.tier || rawTier.target_tier || rawTier.model_id || rawTier.endpoint_model || rawTier.name || "")
     : rawTier;
-  const lower = String(val).toLowerCase().trim();
-  const match = lower.match(/(?:tier[_\s-]*|t)(\d+)/i);
-  if (match) return `tier_${match[1]}`;
-  if (lower.includes("analyzer") || lower.includes("flash-lite")) return "tier_1";
-  if (lower.includes("20b")) return "tier_2";
-  if (lower.includes("3.6")) return "tier_3";
-  if (lower.includes("qwen") || lower.includes("coding")) return "tier_4";
-  if (lower.includes("120b") || lower.includes("reasoning")) return "tier_5";
-  if (lower.includes("3.8") || lower.includes("powerful")) return "tier_6";
+  const key = String(val).trim();
+  if (!key) return "tier_1";
+
+  // Direct tier pattern match (e.g. "tier_1", "tier_7", "tier-2", "t4", "Tier 3")
+  const mDirect = key.match(/^(?:tier[_\s-]*|t)(\d+)$/i);
+  if (mDirect) {
+    return `tier_${mDirect[1]}`;
+  }
+
+  // 1. Check AppStore.tiers
+  const storeTiers = Array.isArray(AppStore?.tiers) ? AppStore.tiers : [];
+  for (const t of storeTiers) {
+    if (!t) continue;
+    if (
+      t.tier_id === key ||
+      t.endpoint_model === key ||
+      t.model_id === key ||
+      (t.endpoint_model && (key.endsWith(`:${t.endpoint_model}`) || t.endpoint_model === key.split(":").pop())) ||
+      (t.custom_alias && t.custom_alias === key) ||
+      (t.display_label && t.display_label === key)
+    ) {
+      const matchT = String(t.tier_id).match(/^(?:tier[_\s-]*|t)?(\d+)$/i);
+      return matchT ? `tier_${matchT[1]}` : (t.tier_id || "tier_1");
+    }
+  }
+
+  // 2. Check AppStore.models
+  const storeModels = Array.isArray(AppStore?.models) ? AppStore.models : [];
+  for (const m of storeModels) {
+    if (!m) continue;
+    if (
+      m.id === key ||
+      m.model_id === key ||
+      m.endpoint_model === key ||
+      m.name === key ||
+      (m.id && (key.endsWith(`:${m.id}`) || m.id.endsWith(`:${key}`))) ||
+      (m.endpoint_model && (key.endsWith(`:${m.endpoint_model}`) || m.endpoint_model === key.split(":").pop()))
+    ) {
+      if (m.tier) {
+        const matchM = String(m.tier).match(/^(?:tier[_\s-]*|t)?(\d+)$/i);
+        return matchM ? `tier_${matchM[1]}` : m.tier;
+      }
+    }
+  }
+
+  // 3. Check canonical fallback models by model_id
+  const fallbackList = Array.isArray(CANONICAL_FALLBACK_MODELS) ? CANONICAL_FALLBACK_MODELS : [];
+  for (const fb of fallbackList) {
+    if (!fb) continue;
+    if (
+      fb.id === key ||
+      fb.name === key ||
+      (fb.id && (fb.id.endsWith(`:${key}`) || key.endsWith(`:${fb.id}`))) ||
+      (fb.endpoint_model && fb.endpoint_model === key)
+    ) {
+      if (fb.tier) return fb.tier;
+    }
+  }
+
+  // 4. Fall back to sessionManager.getLastTier()
+  try {
+    if (sessionManager && typeof sessionManager.getLastTier === "function") {
+      const last = sessionManager.getLastTier();
+      if (last && typeof last === "string" && last !== "tier_1") {
+        const matchLast = last.match(/^(?:tier[_\s-]*|t)?(\d+)$/i);
+        if (matchLast) return `tier_${matchLast[1]}`;
+      }
+    }
+  } catch {}
+
+  // 5. If numeric match
+  const matchNum = key.match(/(?:tier[_\s-]*|t)?(\d+)/i);
+  if (matchNum) {
+    return `tier_${matchNum[1]}`;
+  }
+
   return "tier_1";
 }
 

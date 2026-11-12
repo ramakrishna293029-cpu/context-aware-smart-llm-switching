@@ -6,7 +6,7 @@
  */
 
 import { SettingsManager } from "./storage.js";
-import { fetchRequestTrace, fetchRoutePreview, testProviderConnection } from "./api.js";
+import { fetchOpenRouterCredits, fetchRequestTrace, fetchRoutePreview, syncOpenRouterCatalog, testProviderConnection } from "./api.js";
 import {
   $,
   $$,
@@ -164,6 +164,44 @@ export function setupSettingsModal(onSaved, onHealthCheck) {
         panel.classList.toggle("active", panel.id === `tab-${target}`);
       });
     });
+  });
+
+  // OpenRouter Catalog Sync & Credits Check
+  $("btn-sync-openrouter")?.addEventListener("click", async () => {
+    const badge = $("status-openrouter-sync");
+    if (badge) {
+      badge.className = "status-test-badge warn";
+      badge.textContent = "Syncing...";
+    }
+    try {
+      const res = await syncOpenRouterCatalog();
+      if (badge) {
+        badge.className = "status-test-badge ok";
+        const count = res?.synced_count ?? res?.count ?? res?.models_count ?? "catalog";
+        badge.textContent = `Synced ${count}`;
+      }
+      showToast("OpenRouter catalog synchronized", "info");
+    } catch (err) {
+      if (badge) {
+        badge.className = "status-test-badge err";
+        badge.textContent = err.message || "Sync failed";
+      }
+    }
+  });
+
+  $("btn-check-openrouter-credits")?.addEventListener("click", async () => {
+    const el = $("status-openrouter-credits");
+    if (el) el.textContent = "Checking credits...";
+    try {
+      const res = await fetchOpenRouterCredits();
+      if (el) {
+        const usage = res?.data?.total_usage != null ? `$${Number(res.data.total_usage).toFixed(2)}` : null;
+        const limit = res?.data?.limit != null ? `$${Number(res.data.limit).toFixed(2)}` : null;
+        el.textContent = limit ? `Usage: ${usage} / ${limit}` : (usage ? `Usage: ${usage}` : "Account active");
+      }
+    } catch (err) {
+      if (el) el.textContent = err.message || "Failed to fetch credits";
+    }
   });
 
   // Mask toggles

@@ -14,6 +14,7 @@ const initialState = {
   keyPersistence: "local",
   demoBannerDismissed: false,
   isDemoMode: false,
+  tiers: [],
   models: [],
   providersHealth: [],
   benchmarkMatrix: null,
@@ -32,6 +33,16 @@ const bus = new EventTarget();
 const rawState = { ...initialState };
 
 export const AppStore = new Proxy(rawState, {
+  get(target, prop) {
+    if (prop === "setTiers") {
+      return (tiers) => {
+        target.tiers = Array.isArray(tiers) ? tiers : [];
+        bus.dispatchEvent(new CustomEvent("change:tiers", { detail: { key: "tiers", value: target.tiers, prev: undefined } }));
+        bus.dispatchEvent(new CustomEvent("change", { detail: { key: "tiers", value: target.tiers, prev: undefined } }));
+      };
+    }
+    return target[prop];
+  },
   set(target, prop, value) {
     const prev = target[prop];
     if (prev === value) return true;
@@ -45,6 +56,14 @@ export const AppStore = new Proxy(rawState, {
     return true;
   },
 });
+
+/**
+ * Convenience helper to set tiers and notify listeners.
+ * @param {Array<Object>} tiers
+ */
+export function setTiers(tiers) {
+  AppStore.tiers = Array.isArray(tiers) ? tiers : [];
+}
 
 /**
  * Subscribe to a specific state property change or `"*"` for any change.

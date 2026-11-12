@@ -58,21 +58,7 @@ class SettingsManager {
         custom: "",
       },
       providerModels: {
-        geminiTier1: "gemini-3.5-flash-lite",
-        geminiTier3: "gemini-3.6-flash",
-        geminiTier6: "gemini-3.8-flash",
-        groqTier2: "openai/gpt-oss-20b",
-        groqTier4: "qwen/qwen3.8-27b",
-        groqTier5: "openai/gpt-oss-120b",
         custom: "",
-      },
-      tierOverrides: {
-        tier_1: "",
-        tier_2: "",
-        tier_3: "",
-        tier_4: "",
-        tier_5: "",
-        tier_6: "",
       },
       preferences: {
         theme: "dark",
@@ -385,42 +371,8 @@ class SettingsManager {
     }
 
     const providerModels = settings.providerModels || {};
-    const tierOverrides = settings.tierOverrides || {};
     if (providerModels.custom?.trim()) {
       headers["X-Custom-Model"] = providerModels.custom.trim();
-    }
-
-    const tier1Model = (tierOverrides.tier_1 || "").trim() || (providerModels.geminiTier1 || "").trim();
-    const tier2Model = (tierOverrides.tier_2 || "").trim() || (providerModels.groqTier2 || "").trim();
-    const tier3Model = (tierOverrides.tier_3 || "").trim() || (providerModels.geminiTier3 || "").trim();
-    const tier4Model = (tierOverrides.tier_4 || "").trim() || (providerModels.groqTier4 || "").trim();
-    const tier5Model = (tierOverrides.tier_5 || "").trim() || (providerModels.groqTier5 || "").trim();
-    const tier6Model = (tierOverrides.tier_6 || "").trim() || (providerModels.geminiTier6 || "").trim();
-
-    if (tier1Model) headers["X-Gemini-Tier1-Model"] = tier1Model;
-    if (tier2Model) headers["X-Groq-Tier2-Model"] = tier2Model;
-    if (tier3Model) headers["X-Gemini-Tier3-Model"] = tier3Model;
-    if (tier4Model) headers["X-Groq-Tier4-Model"] = tier4Model;
-    if (tier5Model) headers["X-Groq-Tier5-Model"] = tier5Model;
-    if (tier6Model) headers["X-Gemini-Tier6-Model"] = tier6Model;
-
-    if (tierOverrides.tier_1?.trim()) {
-      headers["X-Fast-Model"] = tierOverrides.tier_1.trim();
-      headers["X-Tier1-Override"] = tierOverrides.tier_1.trim();
-    }
-    if (tierOverrides.tier_2?.trim()) headers["X-Tier2-Override"] = tierOverrides.tier_2.trim();
-    if (tierOverrides.tier_3?.trim()) headers["X-Tier3-Override"] = tierOverrides.tier_3.trim();
-    if (tierOverrides.tier_4?.trim()) {
-      headers["X-Coding-Model"] = tierOverrides.tier_4.trim();
-      headers["X-Tier4-Override"] = tierOverrides.tier_4.trim();
-    }
-    if (tierOverrides.tier_5?.trim()) {
-      headers["X-Reasoning-Model"] = tierOverrides.tier_5.trim();
-      headers["X-Tier5-Override"] = tierOverrides.tier_5.trim();
-    }
-    if (tierOverrides.tier_6?.trim()) {
-      headers["X-Powerful-Model"] = tierOverrides.tier_6.trim();
-      headers["X-Tier6-Override"] = tierOverrides.tier_6.trim();
     }
 
     return headers;

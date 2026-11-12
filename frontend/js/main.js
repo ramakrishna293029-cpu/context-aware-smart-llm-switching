@@ -7,7 +7,7 @@
 import { $, $$, formatTierBadge, humanizeError, normalizeTierKey, showToast } from "./utils.js";
 import { AppStore, onAppEvent, subscribeStore } from "./store.js";
 import { SettingsManager } from "./storage.js";
-import { fetchHealth } from "./api.js";
+import { fetchHealth, getTiers } from "./api.js";
 import { SessionManager } from "./session.js";
 import { executeStreamingChat } from "./stream.js";
 import { setupCommandPalette } from "./components/command-palette.js";
@@ -230,6 +230,7 @@ export async function handleChatSubmission(queryArg = null, strategyArg = null, 
   activeAbortController = new AbortController();
 
   const payload = {
+    conversation_id: active?.id,
     query,
     history,
     strategy,
@@ -524,7 +525,44 @@ export async function initApp() {
   // Initial hydration
   syncSessionUi();
   await checkEngineHealth();
+  try {
+    const tiersRes = await getTiers();
+    if (tiersRes?.tiers) {
+      if (typeof AppStore.setTiers === "function") {
+        AppStore.setTiers(tiersRes.tiers);
+      } else {
+        AppStore.tiers = tiersRes.tiers;
+      }
+    }
+  } catch (err) {
+    console.warn("Initial tiers fetch skipped or failed:", err);
+  }
   await loadRegistryModels();
+
+  const refreshTiersAndModels = async () => {
+    try {
+      const tiersRes = await getTiers();
+      if (tiersRes?.tiers) {
+        if (typeof AppStore.setTiers === "function") {
+          AppStore.setTiers(tiersRes.tiers);
+        } else {
+          AppStore.tiers = tiersRes.tiers;
+        }
+      }
+    } catch {}
+    try {
+      await loadRegistryModels();
+    } catch {}
+  };
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible") {
+      refreshTiersAndModels();
+    }
+  });
+  window.addEventListener("focus", () => {
+    refreshTiersAndModels();
+  });
 }
 
 if (typeof document !== "undefined") {
