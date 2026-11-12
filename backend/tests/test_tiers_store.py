@@ -9,6 +9,16 @@ from app.tracker import Tracker
 from app.eligibility import eligibility_filter, EligibilityFilter
 
 
+@pytest.fixture(autouse=True)
+def isolate_test_tracker(monkeypatch):
+    """Provides a fresh in-memory Tracker for each test to prevent session test pollution."""
+    fresh_tracker = Tracker(":memory:")
+    monkeypatch.setattr(tracker_mod, "tracker", fresh_tracker)
+    import app.tracker
+    monkeypatch.setattr(app.tracker, "tracker", fresh_tracker)
+    yield fresh_tracker
+
+
 def test_tracker_memory_db_isolation_and_schema_migrations():
     """Verify in-memory Tracker initializes all new tables and columns, seeded with tier_1..tier_6."""
     tracker = tracker_mod.tracker
@@ -53,6 +63,21 @@ def test_file_db_wal_pragmas(tmp_path: Path):
         sync = conn.execute("PRAGMA synchronous;").fetchone()[0]
         # SQLite normal synchronous code is 1
         assert sync in (1, "NORMAL", "normal")
+
+
+def test_pathlib_memory_path_tracker_resolution(monkeypatch):
+    """Regression test: Tracker(Path(':memory:')) must resolve correctly in _resolve_tracker and _get_active_tracker."""
+    from app.tiers_store import _get_active_tracker, list_tiers
+    from app.eligibility import _resolve_tracker
+
+    path_tracker = Tracker(Path(":memory:"))
+    monkeypatch.setattr(tracker_mod, "tracker", path_tracker)
+    import app.tracker
+    monkeypatch.setattr(app.tracker, "tracker", path_tracker)
+
+    assert _get_active_tracker() is path_tracker
+    assert _resolve_tracker() is path_tracker
+    assert len(list_tiers()) == 6
 
 
 def test_eligibility_filter_dynamic_tracker_resolution():
@@ -165,7 +190,11 @@ def test_tiers_store_assign_model_arm_epoch():
 
 def test_tiers_store_reorder_tiers():
     """Verify reorder_tiers updates tier_order cleanly."""
-    from app.tiers_store import reorder_tiers, list_tiers
+    from app.tiers_store import reorder_tiers, list_tiers, add_tier
+
+    # Add tier_7 and tier_8 for testing reordering
+    add_tier(provider="openrouter", endpoint_model="meta-llama/llama-3.1-70b-instruct")
+    add_tier(provider="openrouter", endpoint_model="deepseek/deepseek-r1")
 
     # Reverse order of first 3 tiers
     new_order = ["tier_3", "tier_2", "tier_1", "tier_4", "tier_5", "tier_6", "tier_7", "tier_8"]
@@ -179,7 +208,14 @@ def test_tiers_store_reorder_tiers():
 
 def test_tiers_store_delete_and_restore():
     """Verify delete_tier soft-deletes and restore_tier restores exact ID/order."""
-    from app.tiers_store import delete_tier, restore_tier, get_tier, list_tiers
+    from app.tiers_store import delete_tier, restore_tier, get_tier, list_tiers, add_tier
+
+    # Add tier_7
+    add_tier(
+        provider="openrouter",
+        endpoint_model="meta-llama/llama-3.1-70b-instruct",
+        display_label="Tier 7: Llama 70B",
+    )
 
     # Soft delete tier_7
     deleted = delete_tier("tier_7")

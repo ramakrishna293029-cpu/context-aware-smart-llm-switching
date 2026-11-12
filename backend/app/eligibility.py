@@ -31,7 +31,8 @@ def _resolve_tracker(tracker_override: Any = None) -> Any:
     for mod_name in ("app.tracker", "backend.app.tracker"):
         mod = sys.modules.get(mod_name)
         if mod and hasattr(mod, "tracker") and mod.tracker is not None:
-            if getattr(mod.tracker, "_db_path", None) == ":memory:":
+            val = getattr(mod.tracker, "_db_path", None)
+            if val is not None and str(val) == ":memory:":
                 return mod.tracker
     # 2. Check relative tracker_mod
     t = getattr(tracker_mod, "tracker", None)
