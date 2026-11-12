@@ -515,8 +515,8 @@ export function normalizeTierKey(rawTier) {
     }
   } catch {}
 
-  // 5. If numeric match
-  const matchNum = key.match(/(?:tier[_\s-]*|t)?(\d+)/i);
+  // 5. If specific tier format match (e.g. "tier_3", "t3", "3")
+  const matchNum = key.match(/^(?:tier[_\s-]*|t)?(\d+)$/i);
   if (matchNum) {
     return `tier_${matchNum[1]}`;
   }

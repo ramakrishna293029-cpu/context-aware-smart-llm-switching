@@ -298,11 +298,13 @@ class SessionManager {
       const m = active.messages[i];
       if (m.role === "assistant") {
         const raw = m.tier || m.selected_tier || m.routed_tier || m.meta?.tier || m.meta?.selected_tier || m.meta?.routed_tier || m.meta?.tier_id;
-        if (typeof raw === "string" && raw.trim()) {
-          const cleaned = raw.trim().toLowerCase();
-          const match = cleaned.match(/(?:tier[_\s-]*|t)(\d+)/i);
-          if (match) return `tier_${match[1]}`;
-          return cleaned.startsWith("tier_") ? cleaned : `tier_${cleaned}`;
+        if (raw != null) {
+          const cleaned = String(raw).trim().toLowerCase();
+          if (cleaned) {
+            const match = cleaned.match(/(?:tier[_\s-]*|t)?(\d+)/i);
+            if (match) return `tier_${match[1]}`;
+            return cleaned.startsWith("tier_") ? cleaned : `tier_${cleaned}`;
+          }
         }
       }
     }
