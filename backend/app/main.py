@@ -15,6 +15,7 @@ import asyncio
 from contextlib import asynccontextmanager
 import json
 import logging
+import math
 import os
 import sqlite3
 import threading
@@ -85,6 +86,7 @@ from .security import (
     validate_outbound_url,
     is_trusted_proxy,
 )
+from . import openrouter_catalog
 from . import tiers_store
 from .tracker import estimate_cost_usd, tracker
 
@@ -102,11 +104,15 @@ async def lifespan(app: FastAPI):
     except Exception as e:
         logger.warning(f"Feature extractor startup warm-up: {e}")
     yield
-    # Shutdown: gracefully flush telemetry write queue to SQLite
+    # Shutdown: gracefully flush telemetry write queue to SQLite and cancel catalog tasks
     try:
         tracker.flush_sync()
     except Exception as e:
         logger.warning(f"Telemetry graceful flush on shutdown: {e}")
+    try:
+        await openrouter_catalog.cancel_background_tasks()
+    except Exception as e:
+        logger.warning(f"OpenRouter catalog task cancellation on lifespan shutdown: {e}")
 
 
 app = FastAPI(
@@ -210,6 +216,10 @@ async def startup_event():
 @app.on_event("shutdown")
 async def shutdown_event():
     logger.info("Shutting down adapters and releasing HTTP connection pools...")
+    try:
+        await openrouter_catalog.cancel_background_tasks()
+    except Exception as e:
+        logger.warning(f"OpenRouter catalog task cancellation on shutdown event: {e}")
     await adapter_factory.aclose()
 
 # Rate Limiting State
@@ -1094,6 +1104,129 @@ async def reorder_tiers(req: TierReorderRequest, request: Request):
         raise HTTPException(status_code=404, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
+
+
+# ---------------------------------------------------------------------------
+# OpenRouter SWR Catalog, Sync, Credits & Generation Endpoints
+# ---------------------------------------------------------------------------
+def _resolve_openrouter_key(request: Request) -> Optional[str]:
+    """Resolves OpenRouter API key from request credentials or fallback headers."""
+    creds, _ = _get_request_context(request)
+    if creds.openrouter_api_key:
+        return creds.openrouter_api_key
+    header_val = (
+        request.headers.get("x-openrouter-key")
+        or request.headers.get("x-openrouter-api-key")
+        or request.headers.get("openrouter-api-key")
+    )
+    if header_val and header_val.strip():
+        return header_val.strip()
+    return None
+
+
+@app.get("/api/openrouter/models")
+async def get_openrouter_models(
+    request: Request,
+    search: Optional[str] = None,
+    free_only: bool = False,
+    supports_tools: Optional[bool] = None,
+    supports_reasoning: Optional[bool] = None,
+    include_meta: bool = True,
+    limit: int = 200,
+):
+    """Returns OpenRouter models with SWR caching, pricing, and capability filters."""
+    _check_rate_limit(request)
+    api_key = _resolve_openrouter_key(request)
+
+    cat_res = await openrouter_catalog.get_catalog(api_key=api_key)
+    raw_models: List[dict] = cat_res.get("models", [])
+
+    filtered: List[dict] = []
+    for m in raw_models:
+        if free_only and not m.get("is_free"):
+            continue
+        if not include_meta and m.get("is_meta_router"):
+            continue
+        if supports_tools is not None and m.get("supports_tools") != supports_tools:
+            continue
+        if supports_reasoning is not None and m.get("supports_reasoning") != supports_reasoning:
+            continue
+        if search:
+            s = search.lower()
+            mid = (m.get("model_id") or "").lower()
+            mname = (m.get("name") or "").lower()
+            cslug = (m.get("canonical_slug") or "").lower()
+            if s not in mid and s not in mname and s not in cslug:
+                continue
+        filtered.append(m)
+
+    if limit > 0:
+        filtered = filtered[:limit]
+
+    return {
+        "models": filtered,
+        "count": len(filtered),
+        "source": cat_res.get("source"),
+        "fetched_at": cat_res.get("fetched_at"),
+        "stale": cat_res.get("stale", False),
+        "refreshing": cat_res.get("refreshing", False),
+        "warning": cat_res.get("warning"),
+    }
+
+
+@app.post("/api/openrouter/sync")
+async def sync_openrouter_catalog(request: Request):
+    """Manually triggers upstream OpenRouter catalog sync enforcing a 60s cooldown."""
+    _check_rate_limit(request)
+    api_key = _resolve_openrouter_key(request)
+
+    try:
+        res = await openrouter_catalog.sync_catalog_manual(api_key=api_key)
+        clear_routing_cache()
+        clear_completion_cache()
+        return res
+    except openrouter_catalog.SyncCooldownError as e:
+        retry_after = int(math.ceil(e.retry_after_s))
+        raise HTTPException(
+            status_code=429,
+            detail=str(e),
+            headers={"Retry-After": str(retry_after)},
+        )
+    except Exception as e:
+        logger.error(f"Manual OpenRouter sync failed: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/openrouter/credits")
+async def get_openrouter_credits_endpoint(request: Request):
+    """Retrieves OpenRouter key usage/limit info and account credits."""
+    _check_rate_limit(request)
+    api_key = _resolve_openrouter_key(request)
+    if not api_key:
+        raise HTTPException(status_code=400, detail="OpenRouter API key required")
+
+    try:
+        return await openrouter_catalog.get_openrouter_credits(api_key=api_key)
+    except Exception as e:
+        logger.error(f"Failed to fetch OpenRouter credits: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
+
+
+@app.get("/api/openrouter/generation/{generation_id}")
+async def get_openrouter_generation_endpoint(generation_id: str, request: Request):
+    """Proxies OpenRouter generation telemetry for a specific generation_id."""
+    _check_rate_limit(request)
+    api_key = _resolve_openrouter_key(request)
+    if not api_key:
+        raise HTTPException(status_code=400, detail="OpenRouter API key required")
+
+    try:
+        return await openrouter_catalog.get_openrouter_generation(
+            generation_id=generation_id, api_key=api_key
+        )
+    except Exception as e:
+        logger.error(f"Failed to fetch OpenRouter generation: {e}")
+        raise HTTPException(status_code=500, detail=str(e))
 
 
 # Mount Frontend / Static Files directory if it exists

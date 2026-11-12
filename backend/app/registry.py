@@ -423,24 +423,34 @@ def build_models_from_credentials(
                 else {}
             )
             catalog_pricing = {}
-            if active_tracker and hasattr(active_tracker, "_connect"):
-                try:
-                    with active_tracker._lock, active_tracker._connect() as conn:
-                        rows = conn.execute(
-                            "SELECT model_id, canonical_slug, input_price_per_mtok, output_price_per_mtok, context_length FROM external_model_catalog"
-                        ).fetchall()
-                        for r in rows:
-                            mid = r["model_id"]
-                            c_slug = r["canonical_slug"]
-                            in_p = r["input_price_per_mtok"]
-                            out_p = r["output_price_per_mtok"]
-                            ctx = r["context_length"]
-                            if mid:
-                                catalog_pricing[mid] = (in_p, out_p, ctx)
-                            if c_slug:
-                                catalog_pricing[c_slug] = (in_p, out_p, ctx)
-                except Exception:
-                    pass
+            try:
+                from .openrouter_catalog import get_cached_catalog_map
+                cat_map = get_cached_catalog_map()
+                for key, val in cat_map.items():
+                    catalog_pricing[key] = val.get("pricing_tuple") or (
+                        val.get("input_price_per_mtok"),
+                        val.get("output_price_per_mtok"),
+                        val.get("context_length"),
+                    )
+            except Exception:
+                if active_tracker and hasattr(active_tracker, "_connect"):
+                    try:
+                        with active_tracker._lock, active_tracker._connect() as conn:
+                            rows = conn.execute(
+                                "SELECT model_id, canonical_slug, input_price_per_mtok, output_price_per_mtok, context_length FROM external_model_catalog"
+                            ).fetchall()
+                            for r in rows:
+                                mid = r["model_id"]
+                                c_slug = r["canonical_slug"]
+                                in_p = r["input_price_per_mtok"]
+                                out_p = r["output_price_per_mtok"]
+                                ctx = r["context_length"]
+                                if mid:
+                                    catalog_pricing[mid] = (in_p, out_p, ctx)
+                                if c_slug:
+                                    catalog_pricing[c_slug] = (in_p, out_p, ctx)
+                    except Exception:
+                        pass
 
             db_tiers = tiers_store.list_tiers(include_disabled=False)
             if db_tiers:
