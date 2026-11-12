@@ -661,3 +661,75 @@ def test_in_memory_price_cache_invalidation_on_upsert_and_tracker_change(monkeyp
     m4 = get_cached_catalog_map()
     assert m4 is not m3
     assert "provider/test-cache" not in m4
+
+
+# ---------------------------------------------------------------------------
+# 11. Multi-Loop & Failure Cooldown Regression Tests
+# ---------------------------------------------------------------------------
+def test_sequential_asyncio_run_separate_event_loops():
+    """Verify get_catalog() and fetch_upstream_catalog() across sequential asyncio.run calls do not raise RuntimeError."""
+    mock_model = {
+        "id": "test/loop-model",
+        "name": "Loop Model",
+        "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+    }
+    upsert_catalog_models([normalize_openrouter_model(mock_model)])
+
+    # Run in loop 1
+    res1 = asyncio.run(get_catalog())
+    assert res1["count"] >= 1
+
+    # Run in loop 2 (separate event loop instance)
+    res2 = asyncio.run(get_catalog())
+    assert res2["count"] >= 1
+
+    # Concurrent fetch across separate event loop
+    async def fetch_job():
+        mock_transport = httpx.MockTransport(
+            lambda req: httpx.Response(200, json={"data": [mock_model]})
+        )
+        async with httpx.AsyncClient(transport=mock_transport) as http_client:
+            return await fetch_upstream_catalog(client=http_client)
+
+    res3 = asyncio.run(fetch_job())
+    assert len(res3) == 1
+
+
+@pytest.mark.asyncio
+async def test_manual_sync_failure_does_not_trigger_cooldown():
+    """Verify a failed manual sync (ConnectError) does not lock out subsequent retries; successful sync does."""
+    call_attempt = 0
+
+    def mock_handler(request: httpx.Request):
+        nonlocal call_attempt
+        call_attempt += 1
+        if call_attempt == 1:
+            raise httpx.ConnectError("Simulated upstream connection failure")
+        return httpx.Response(
+            200,
+            json={
+                "data": [
+                    {
+                        "id": "test/recovered-sync-model",
+                        "name": "Recovered Sync Model",
+                        "pricing": {"prompt": "0.000001", "completion": "0.000001"},
+                    }
+                ]
+            },
+        )
+
+    mock_transport = httpx.MockTransport(mock_handler)
+    async with httpx.AsyncClient(transport=mock_transport) as http_client:
+        # 1. First sync fails with ConnectError
+        with pytest.raises(httpx.ConnectError):
+            await sync_catalog_manual(client=http_client)
+
+        # 2. Immediate second sync must NOT raise SyncCooldownError; it retries and succeeds!
+        res2 = await sync_catalog_manual(client=http_client)
+        assert res2["count"] == 1
+        assert res2["source"] == "live"
+
+        # 3. Third sync immediately after success DOES raise SyncCooldownError
+        with pytest.raises(SyncCooldownError) as exc_info:
+            await sync_catalog_manual(client=http_client)
+        assert exc_info.value.retry_after_s > 50.0

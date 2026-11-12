@@ -20,8 +20,10 @@ import json
 import logging
 from pathlib import Path
 import sys
+import threading
 import time
 from typing import Any, Dict, List, Optional, Tuple
+import weakref
 
 import httpx
 
@@ -50,22 +52,52 @@ class SyncCooldownError(Exception):
 
 # Module-level concurrency, tracking, and cache state
 _background_tasks: set[asyncio.Task] = set()
-_inflight_lock = asyncio.Lock()
-_inflight_task: Optional[asyncio.Task] = None
+_cache_lock = threading.Lock()
+_inflight_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
+    weakref.WeakKeyDictionary()
+)
+_inflight_tasks: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[bool, asyncio.Task]
+] = weakref.WeakKeyDictionary()
+
 _last_manual_sync_time: float = 0.0
+_last_manual_sync_by_tracker: dict[int, float] = {}
 
 _catalog_map_cache: Optional[Dict[str, dict]] = None
 _cached_tracker_id: Optional[int] = None
 
 
+def _get_inflight_lock(loop: asyncio.AbstractEventLoop) -> asyncio.Lock:
+    """Returns or creates the single-flight asyncio.Lock bound to the given loop."""
+    lock = _inflight_locks.get(loop)
+    if lock is None:
+        lock = asyncio.Lock()
+        _inflight_locks[loop] = lock
+    return lock
+
+
+def _get_inflight_tasks(
+    loop: asyncio.AbstractEventLoop,
+) -> dict[bool, asyncio.Task]:
+    """Returns or creates the single-flight tasks dictionary bound to the given loop."""
+    tasks = _inflight_tasks.get(loop)
+    if tasks is None:
+        tasks = {}
+        _inflight_tasks[loop] = tasks
+    return tasks
+
+
 def reset_catalog_state() -> None:
     """Resets in-memory caches, background tasks, and cooldown timestamps for testing."""
-    global _last_manual_sync_time, _catalog_map_cache, _cached_tracker_id, _inflight_task
+    global _last_manual_sync_time, _catalog_map_cache, _cached_tracker_id
+    with _cache_lock:
+        _catalog_map_cache = None
+        _cached_tracker_id = None
     _last_manual_sync_time = 0.0
-    _catalog_map_cache = None
-    _cached_tracker_id = None
-    _inflight_task = None
+    _last_manual_sync_by_tracker.clear()
     _background_tasks.clear()
+    _inflight_locks.clear()
+    _inflight_tasks.clear()
 
 
 def _get_active_tracker() -> Any:
@@ -295,7 +327,9 @@ def upsert_catalog_models(models: List[dict], fetched_at: Optional[float] = None
     with tracker._lock, tracker._connect() as conn:
         conn.executemany(query, rows_data)
 
-    _catalog_map_cache = None
+    with _cache_lock:
+        _catalog_map_cache = None
+        _cached_tracker_id = None
     return len(rows_data)
 
 
@@ -335,8 +369,9 @@ def get_cached_catalog_map() -> Dict[str, dict]:
     tracker = _get_active_tracker()
     tracker_id = id(tracker)
 
-    if _catalog_map_cache is not None and _cached_tracker_id == tracker_id:
-        return _catalog_map_cache
+    with _cache_lock:
+        if _catalog_map_cache is not None and _cached_tracker_id == tracker_id:
+            return _catalog_map_cache
 
     catalog_map: Dict[str, dict] = {}
     with tracker._lock, tracker._connect() as conn:
@@ -383,9 +418,10 @@ def get_cached_catalog_map() -> Dict[str, dict]:
             if c_slug:
                 catalog_map[c_slug] = entry
 
-    _catalog_map_cache = catalog_map
-    _cached_tracker_id = tracker_id
-    return _catalog_map_cache
+    with _cache_lock:
+        _catalog_map_cache = catalog_map
+        _cached_tracker_id = tracker_id
+        return _catalog_map_cache
 
 
 async def _fetch_upstream_catalog_impl(
@@ -441,21 +477,28 @@ async def _coalesced_fetch(
     api_key: Optional[str] = None,
     client: Optional[httpx.AsyncClient] = None,
 ) -> List[dict]:
-    """Single-flight coalesced wrapper ensuring N concurrent calls trigger 1 fetch."""
-    global _inflight_task
-    async with _inflight_lock:
-        if _inflight_task is None or _inflight_task.done():
-            _inflight_task = asyncio.create_task(
+    """Single-flight coalesced wrapper ensuring N concurrent calls trigger 1 fetch per loop/key-mode."""
+    loop = asyncio.get_running_loop()
+    lock = _get_inflight_lock(loop)
+    key_mode = bool(api_key)
+
+    async with lock:
+        tasks_map = _get_inflight_tasks(loop)
+        task = tasks_map.get(key_mode)
+        if task is None or task.done() or task.get_loop() is not loop:
+            task = loop.create_task(
                 _fetch_upstream_catalog_impl(api_key, client)
             )
-        task = _inflight_task
+            tasks_map[key_mode] = task
 
     try:
         return await task
     finally:
-        async with _inflight_lock:
-            if _inflight_task is not None and _inflight_task.done():
-                _inflight_task = None
+        async with lock:
+            tasks_map = _get_inflight_tasks(loop)
+            cur = tasks_map.get(key_mode)
+            if cur is not None and cur.done():
+                tasks_map.pop(key_mode, None)
 
 
 async def fetch_upstream_catalog(
@@ -571,17 +614,24 @@ async def sync_catalog_manual(
 ) -> Dict[str, Any]:
     """Manually triggers catalog sync enforcing MANUAL_SYNC_COOLDOWN_SECONDS."""
     global _last_manual_sync_time
+    tracker = _get_active_tracker()
+    tracker_id = id(tracker)
+
     now_mono = time.monotonic()
-    elapsed = now_mono - _last_manual_sync_time
+    last_sync = _last_manual_sync_by_tracker.get(tracker_id, _last_manual_sync_time)
+    elapsed = now_mono - last_sync
     if elapsed < MANUAL_SYNC_COOLDOWN_SECONDS:
         remaining = MANUAL_SYNC_COOLDOWN_SECONDS - elapsed
         raise SyncCooldownError(retry_after_s=remaining)
 
-    _last_manual_sync_time = now_mono
-
+    # Fetch upstream + upsert first (transient failure must NOT lock out retry)
     now_wall = time.time()
     fresh_models = await _coalesced_fetch(api_key=api_key, client=client)
     count = upsert_catalog_models(fresh_models, fetched_at=now_wall)
+
+    # Commit cooldown only after successful completion
+    _last_manual_sync_time = now_mono
+    _last_manual_sync_by_tracker[tracker_id] = now_mono
 
     return {
         "count": count,
