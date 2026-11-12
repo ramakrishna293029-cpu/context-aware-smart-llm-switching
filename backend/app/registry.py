@@ -920,6 +920,7 @@ class ModelRegistry:
                 "routing_rationale": getattr(s, "routing_rationale", ""),
                 "benchmark_confidence": getattr(s, "benchmark_confidence", "low"),
                 "pareto_status": getattr(s, "pareto_status", "unranked"),
+                "dominated_by": getattr(s, "dominated_by", None),
                 "capability_vector": getattr(s, "capability_vector", None),
             }
             for s in models

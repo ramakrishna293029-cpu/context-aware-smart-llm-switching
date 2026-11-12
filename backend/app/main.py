@@ -22,7 +22,7 @@ import threading
 import time
 from collections import defaultdict
 from pathlib import Path
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional
 
 from fastapi import FastAPI, HTTPException, Request, Response
 from fastapi.responses import FileResponse, StreamingResponse
@@ -79,6 +79,7 @@ from .schemas import (
     TierCreateRequest,
     TierAssignRequest,
     TierReorderRequest,
+    AutoOptimizeRequest,
 )
 from .security import (
     ResolvedCredentials,
@@ -87,6 +88,7 @@ from .security import (
     is_trusted_proxy,
 )
 from . import benchmarks_sync
+from . import capability_profiler
 from . import openrouter_catalog
 from . import tiers_store
 from .tracker import estimate_cost_usd, tracker
@@ -488,10 +490,92 @@ async def test_single_provider(provider: str, request: Request, req: Optional[Pr
         return ProviderTestResponse(ok=False, message=f"Failed to connect to {prov}: {exc}", latency_ms=round(lat, 1), model=model_name)
 
 
+def _enrich_models_capabilities(models: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not models:
+        return models
+    profiles = capability_profiler.compute_capability_profiles(models)
+    prof_map = {p.model_key: p for p in profiles}
+    for m in models:
+        k = str(m.get("model_id") or m.get("endpoint_model") or "").strip()
+        p = prof_map.get(k)
+        if not p:
+            for pk, pv in prof_map.items():
+                if pk in k or k in pk:
+                    p = pv
+                    break
+        if p:
+            m["capability_vector"] = p.capabilities
+            m["suggested_role"] = p.suggested_role
+            m["routing_rationale"] = p.routing_rationale
+            m["benchmark_confidence"] = p.benchmark_confidence
+            m["pareto_status"] = p.pareto_status
+            m["dominated_by"] = p.dominated_by
+        else:
+            m.setdefault("capability_vector", {d: 0.5 for d in capability_profiler.CAPABILITY_DIMENSIONS})
+            m.setdefault("suggested_role", "General Task Specialist")
+            m.setdefault("routing_rationale", "Cold start heuristic - warm-up in progress")
+            m.setdefault("benchmark_confidence", "low")
+            m.setdefault("pareto_status", "unranked")
+            m.setdefault("dominated_by", None)
+    return models
+
+
 @app.get("/api/models")
 async def list_models(request: Request):
     creds, reg = _get_request_context(request)
-    return {"models": reg.to_public_list()}
+    models = reg.to_public_list()
+    enriched = _enrich_models_capabilities(models)
+    return {"models": enriched}
+
+
+@app.get("/api/models/suggest-assignment")
+async def suggest_model_assignment(model_id: str, request: Request):
+    """Returns suggested tier, role, rationale, confidence, and capability vector for a model."""
+    _check_rate_limit(request)
+    mid = (model_id or "").strip()
+    if not mid:
+        raise HTTPException(status_code=422, detail="Missing model_id query parameter")
+
+    profile_data = capability_profiler.get_capability_profile(mid)
+    if not profile_data:
+        model_dict = {
+            "model_id": mid,
+            "supports_tools": True,
+        }
+        profiles = capability_profiler.compute_capability_profiles([model_dict])
+        if profiles:
+            profile_data = profiles[0].to_dict()
+            capability_profiler.save_capability_profile(profiles[0])
+
+    if not profile_data:
+        raise HTTPException(status_code=404, detail=f"Model '{mid}' not found")
+
+    caps = profile_data.get("capabilities", {})
+    top_dim = max(capability_profiler.CAPABILITY_DIMENSIONS, key=lambda d: caps.get(d, 0.0))
+    if top_dim == "fast_routine":
+        suggested_tier = "tier_1"
+    elif top_dim in ("deep_reasoning", "architecture_synthesis"):
+        suggested_tier = "tier_6"
+    elif top_dim == "coding":
+        suggested_tier = "tier_4"
+    elif top_dim == "math_logic":
+        suggested_tier = "tier_5"
+    elif top_dim == "agentic_tool_use":
+        suggested_tier = "tier_3"
+    else:
+        suggested_tier = "tier_2"
+
+    return {
+        "model_id": mid,
+        "suggested_tier": suggested_tier,
+        "suggested_role": profile_data.get("suggested_role"),
+        "routing_rationale": profile_data.get("routing_rationale"),
+        "confidence": profile_data.get("benchmark_confidence"),
+        "capability_vector": caps,
+        "pareto_status": profile_data.get("pareto_status", "unranked"),
+        "dominated_by": profile_data.get("dominated_by"),
+    }
+
 
 
 @app.post("/api/analyze", response_model=AnalyzeResponse)
@@ -1015,15 +1099,124 @@ async def get_settings(request: Request):
 # ---------------------------------------------------------------------------
 # Dynamic Tiers Endpoints
 # ---------------------------------------------------------------------------
+def _enrich_tiers_capabilities(tiers: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    if not tiers:
+        return tiers
+    models_repr = []
+    for t in tiers:
+        m = dict(t)
+        m["model_id"] = t.get("endpoint_model")
+        m["supports_tools"] = True
+        models_repr.append(m)
+    profiles = capability_profiler.compute_capability_profiles(models_repr)
+    prof_map = {p.model_key: p for p in profiles}
+    for t in tiers:
+        k = str(t.get("endpoint_model") or "").strip()
+        p = prof_map.get(k)
+        if not p:
+            for pk, pv in prof_map.items():
+                if pk in k or k in pk:
+                    p = pv
+                    break
+        if p:
+            t["suggested_role"] = p.suggested_role
+            t["routing_rationale"] = p.routing_rationale
+            t["benchmark_confidence"] = p.benchmark_confidence
+            t["pareto_status"] = p.pareto_status
+            t["capabilities"] = p.capabilities
+        else:
+            t.setdefault("suggested_role", "General Task Specialist")
+            t.setdefault("routing_rationale", "Cold start heuristic - warm-up in progress")
+            t.setdefault("benchmark_confidence", "low")
+            t.setdefault("pareto_status", "unranked")
+            t.setdefault("capabilities", {d: 0.5 for d in capability_profiler.CAPABILITY_DIMENSIONS})
+    return tiers
+
+
 @app.get("/api/tiers")
 async def list_tiers(request: Request):
     """Returns currently configured and enabled dynamic tiers along with max_tiers limit."""
     _check_rate_limit(request)
     tiers = tiers_store.list_tiers(include_disabled=False)
+    enriched_tiers = _enrich_tiers_capabilities(tiers)
     return {
-        "tiers": tiers,
+        "tiers": enriched_tiers,
         "max_tiers": settings.max_tiers,
     }
+
+
+@app.post("/api/tiers/auto-optimize")
+async def auto_optimize_tiers(req: AutoOptimizeRequest, request: Request):
+    """Suggests an optimal progressive tier hierarchy and optionally applies it."""
+    _check_rate_limit(request)
+    current_tiers = tiers_store.list_tiers(include_disabled=False)
+    num_tiers = req.num_tiers or len(current_tiers) or 6
+
+    creds, reg = _get_request_context(request)
+    candidate_models = reg.to_public_list()
+    try:
+        cat_models, _ = openrouter_catalog.load_catalog_from_db()
+        candidate_models.extend(cat_models[:30])
+    except Exception:
+        pass
+
+    suggestion_res = capability_profiler.suggest_tiers(candidate_models, num_tiers=num_tiers)
+    suggested_tiers = suggestion_res.get("tiers", [])
+
+    diff = []
+    curr_by_order = {t["tier_order"]: t for t in current_tiers}
+    for s in suggested_tiers:
+        order = s["tier_order"]
+        c = curr_by_order.get(order)
+        changed = False
+        prev_m = None
+        prev_p = None
+        if c:
+            prev_m = c["endpoint_model"]
+            prev_p = c["provider"]
+            if prev_m != s["endpoint_model"] or prev_p != s["provider"]:
+                changed = True
+        else:
+            changed = True
+        diff.append({
+            "tier_id": s["tier_id"],
+            "tier_order": order,
+            "previous_model": prev_m,
+            "suggested_model": s["endpoint_model"],
+            "previous_provider": prev_p,
+            "suggested_provider": s["provider"],
+            "changed": changed,
+        })
+
+    applied = False
+    if req.apply:
+        for s in suggested_tiers:
+            existing = tiers_store.get_tier(s["tier_id"])
+            if existing:
+                tiers_store.assign_model(
+                    tier_id=s["tier_id"],
+                    provider=s["provider"],
+                    endpoint_model=s["endpoint_model"],
+                    specialty_focus=s.get("specialty_focus", "auto"),
+                )
+            else:
+                tiers_store.add_tier(
+                    provider=s["provider"],
+                    endpoint_model=s["endpoint_model"],
+                    display_label=s.get("display_label"),
+                    specialty_focus=s.get("specialty_focus", "auto"),
+                )
+        clear_completion_cache()
+        clear_routing_cache()
+        applied = True
+
+    return {
+        "current": current_tiers,
+        "suggested": suggested_tiers,
+        "diff": diff,
+        "applied": applied,
+    }
+
 
 
 @app.post("/api/tiers", status_code=201)
@@ -1171,6 +1364,26 @@ async def get_openrouter_models(
 
     if limit > 0:
         filtered = filtered[:limit]
+
+    # Enrich models with capability metadata
+    if filtered:
+        profiles = capability_profiler.compute_capability_profiles(filtered)
+        prof_map = {p.model_key: p for p in profiles}
+        for m in filtered:
+            k = str(m.get("model_id") or "").strip()
+            p = prof_map.get(k)
+            if p:
+                m["capabilities"] = p.capabilities
+                m["suggested_role"] = p.suggested_role
+                m["routing_rationale"] = p.routing_rationale
+                m["benchmark_confidence"] = p.benchmark_confidence
+                m["pareto_status"] = p.pareto_status
+            else:
+                m.setdefault("capabilities", {d: 0.5 for d in capability_profiler.CAPABILITY_DIMENSIONS})
+                m.setdefault("suggested_role", "General Task Specialist")
+                m.setdefault("routing_rationale", "Cold start heuristic - warm-up in progress")
+                m.setdefault("benchmark_confidence", "low")
+                m.setdefault("pareto_status", "unranked")
 
     return {
         "models": filtered,

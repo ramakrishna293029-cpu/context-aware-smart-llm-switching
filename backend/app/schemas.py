@@ -300,6 +300,7 @@ class ModelPublicItem(BaseModel):
     routing_rationale: Optional[str] = ""
     benchmark_confidence: Optional[str] = "low"
     pareto_status: Optional[str] = "unranked"
+    dominated_by: Optional[str] = None
     capability_vector: Optional[Dict[str, float]] = None
 
 
@@ -322,3 +323,9 @@ class TierAssignRequest(BaseModel):
 
 class TierReorderRequest(BaseModel):
     ordered_tier_ids: List[str]
+
+
+class AutoOptimizeRequest(BaseModel):
+    num_tiers: Optional[int] = None
+    apply: bool = False
+
