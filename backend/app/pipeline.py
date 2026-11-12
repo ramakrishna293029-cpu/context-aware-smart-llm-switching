@@ -31,7 +31,7 @@ from .context import build_messages, estimate_tokens
 from .eligibility import eligibility_filter, EligibleSet
 from .features import feature_extractor
 from .linucb import linucb_router, BanditDecision, BanditScore
-from .registry import ModelRegistry, ModelSpec
+from .registry import ModelRegistry, ModelSpec, tier_sort_key
 from .reward import record_and_update_bandit
 from .router import STRATEGIES, RoutingResult
 from .schemas import CandidateInfo, ChatMessage, ChatResponse, ModelInfo
@@ -49,6 +49,12 @@ def clear_completion_cache() -> None:
 
 
 def check_spend_budgets() -> None:
+    if getattr(tracker, "_budget_cache", None) is not None:
+        if (
+            tracker._budget_cache.get("daily_budget_usd") != getattr(settings, "daily_budget_usd", 0.0)
+            or tracker._budget_cache.get("monthly_budget_usd") != getattr(settings, "monthly_budget_usd", 0.0)
+        ):
+            tracker._budget_cache = None
     status = tracker.budget_status()
     daily = getattr(settings, "daily_budget_usd", 0.0) or 0.0
     monthly = getattr(settings, "monthly_budget_usd", 0.0) or 0.0
@@ -186,15 +192,17 @@ def get_escalation_tier(
     decision: AnalyzerDecision,
     reg: ModelRegistry,
 ) -> Optional[ModelSpec]:
-    """Determines the escalated model tier when quality check fails (Box 6)."""
-    cur_tier = current_model.tier.lower()
+    """Determines the escalated model tier when quality check fails (Box 6).
 
-    # Step-wise escalation hierarchy:
-    # Tier 1 -> Tier 2 (or Tier 3/4 if coding/reasoning)
-    # Tier 2 -> Tier 3 or Tier 4
-    # Tier 3 -> Tier 4 or Tier 5
-    # Tier 4 -> Tier 5 or Tier 6
-    # Tier 5 -> Tier 6
+    Escalates dynamically along numeric tier order / higher capability across ANY available tiers (T1 -> ... -> T8+).
+    """
+    cur_tier = current_model.tier.lower()
+    cur_key = tier_sort_key(current_model.tier)
+
+    available = [m for m in reg.available() if m.tier != "analyzer"]
+    sorted_avail = sorted(available, key=lambda m: (tier_sort_key(m.tier), m.quality))
+
+    target = None
     if "tier_1" in cur_tier or "fast" in cur_tier:
         target = "tier_4" if decision.coding_required else ("tier_5" if decision.reasoning_required else "tier_2")
     elif "tier_2" in cur_tier:
@@ -205,17 +213,25 @@ def get_escalation_tier(
         target = "tier_5"
     elif "tier_5" in cur_tier or "reasoning" in cur_tier:
         target = "tier_6"
-    else:
-        # Tier 6 is top tier; fallback handled via gemini-3.5-flash
-        return None
 
-    esc_candidate = reg.get_by_tier(target)
-    if esc_candidate and esc_candidate.available and esc_candidate.model_id != current_model.model_id:
-        return esc_candidate
+    if target:
+        esc_candidate = reg.get_by_tier(target)
+        if esc_candidate and esc_candidate.available and esc_candidate.model_id != current_model.model_id:
+            return esc_candidate
 
+    # If target not available, or current_model is already tier_6+, look for next higher dynamic tier (e.g. tier_7, tier_8)
+    higher_tiers = [
+        m for m in sorted_avail
+        if tier_sort_key(m.tier) > cur_key and m.model_id != current_model.model_id
+    ]
+    if higher_tiers:
+        return higher_tiers[0]
+
+    # If no higher tier by index, check if strongest available model has higher quality
     strongest = reg.strongest()
-    if strongest and strongest.model_id != current_model.model_id:
+    if strongest and strongest.model_id != current_model.model_id and tier_sort_key(strongest.tier) >= cur_key and strongest.quality > current_model.quality:
         return strongest
+
     return None
 
 
@@ -1177,18 +1193,42 @@ def _get_local_decision(
     coding_required = (task_type == "coding")
     reasoning_required = (task_type in ("reasoning", "math") or complexity == "high")
 
-    if task_type == "coding":
-        required_capability = "tier_4"
-    elif task_type in ("reasoning", "math"):
-        required_capability = "tier_5"
-    elif task_type == "architecture" or complexity == "high":
-        required_capability = "tier_6"
-    elif task_type == "summarization" and complexity == "low":
-        required_capability = "tier_1"
-    elif complexity == "medium":
-        required_capability = "tier_3"
+    avail_non_analyzer = [m for m in (available or []) if m.tier != "analyzer"]
+    avail_tiers = {m.tier for m in avail_non_analyzer}
+    has_standard_6 = {"tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6"}.issubset(avail_tiers)
+
+    if has_standard_6 or not avail_non_analyzer:
+        if task_type == "coding":
+            required_capability = "tier_4"
+        elif task_type in ("reasoning", "math"):
+            required_capability = "tier_5"
+        elif task_type == "architecture" or complexity == "high":
+            required_capability = "tier_6"
+        elif task_type == "summarization" and complexity == "low":
+            required_capability = "tier_1"
+        elif complexity == "medium":
+            required_capability = "tier_3"
+        else:
+            required_capability = "tier_1"
     else:
-        required_capability = "tier_1"
+        # Dynamic / custom tier environment (OpenRouter-only or T7+ without standard 6)
+        sorted_avail = sorted(avail_non_analyzer, key=lambda m: (tier_sort_key(m.tier), m.quality))
+        if task_type == "coding":
+            coding_match = next((m for m in sorted_avail if getattr(m, "specialty_focus", "auto") == "coding" or m.tier == "tier_4"), None)
+            required_capability = coding_match.tier if coding_match else sorted_avail[-1].tier
+        elif task_type in ("reasoning", "math"):
+            reasoning_match = next((m for m in sorted_avail if getattr(m, "specialty_focus", "auto") == "reasoning" or m.tier in ("tier_5", "tier_6")), None)
+            required_capability = reasoning_match.tier if reasoning_match else sorted_avail[-1].tier
+        elif task_type == "architecture" or complexity == "high":
+            required_capability = sorted_avail[-1].tier
+        elif complexity == "medium":
+            mid_idx = len(sorted_avail) // 2
+            required_capability = sorted_avail[mid_idx].tier
+        else:
+            required_capability = sorted_avail[0].tier
+
+    matching_spec = next((m for m in avail_non_analyzer if m.tier == required_capability), None)
+    target_provider = matching_spec.provider if matching_spec else active_analyzer.provider
 
     res = LLMResult(
         content="",
@@ -1213,7 +1253,7 @@ def _get_local_decision(
         coding_required=coding_required,
         context_required=context_required,
         target_tier=required_capability,
-        target_provider=active_analyzer.provider,
+        target_provider=target_provider,
         target_model=None,
         answer_mode="switch",
         answer=None,

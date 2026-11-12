@@ -11,10 +11,14 @@ Architecture:
 """
 
 from dataclasses import dataclass
+import logging
+import re
 from typing import Dict, List, Optional
 
 from .config import Settings, settings as default_settings
 from .security import ResolvedCredentials, resolve_credentials_from_headers
+
+logger = logging.getLogger(__name__)
 
 # ---------------------------------------------------------------------------
 # Known-model metadata: provider:model_id -> (quality, reasoning, coding,
@@ -100,10 +104,18 @@ class ModelSpec:
     reasoning: float              # 0..1
     coding: float                 # 0..1
     context_window: int
-    tier: str                     # "analyzer", "tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6"
+    tier: str                     # "analyzer", "tier_1", "tier_2", ..., "tier_n"
     fallback_model: Optional[str] = None  # Resilient fallback endpoint for this model
     demo_mode: bool = False
     custom_endpoint: bool = False
+    arm_epoch: int = 1
+    display_label: str = ""
+    specialty_focus: str = "auto"
+    suggested_role: str = ""
+    routing_rationale: str = ""
+    benchmark_confidence: str = "low"
+    pareto_status: str = "unranked"
+    capability_vector: Optional[Dict[str, float]] = None
 
     @property
     def available(self) -> bool:
@@ -117,6 +129,16 @@ class ModelSpec:
     @property
     def mode(self) -> str:
         return "demo" if self.demo_mode else "real"
+
+
+def tier_sort_key(tier: str) -> int:
+    """Extracts numeric index from tier name (tier_1 -> 1, tier_10 -> 10, non-numeric -> 999)."""
+    if not tier:
+        return 999
+    m = re.search(r"(\d+)", str(tier))
+    if m:
+        return int(m.group(1))
+    return 999
 
 
 def _model_metadata(provider: str, endpoint_model: str, tier_defaults: tuple) -> tuple:
@@ -139,6 +161,14 @@ def _build_model(
     demo_mode: bool = False,
     custom_endpoint: bool = False,
     model_id_override: Optional[str] = None,
+    arm_epoch: int = 1,
+    display_label: str = "",
+    specialty_focus: str = "auto",
+    suggested_role: str = "",
+    routing_rationale: str = "",
+    benchmark_confidence: str = "low",
+    pareto_status: str = "unranked",
+    capability_vector: Optional[Dict[str, float]] = None,
 ) -> Optional[ModelSpec]:
     """Build a single ModelSpec for a given tier and provider."""
     if not model_name:
@@ -148,6 +178,7 @@ def _build_model(
 
     quality, reasoning, coding, in_price, out_price, latency, ctx = _model_metadata(provider, model_name, tier_defaults)
     mid = model_id_override or f"{provider}-{tier}"
+    lbl = display_label or tier_label
     return ModelSpec(
         model_id=mid,
         name=f"{model_name} ({tier_label})",
@@ -166,6 +197,14 @@ def _build_model(
         fallback_model=fallback_model,
         demo_mode=demo_mode,
         custom_endpoint=custom_endpoint,
+        arm_epoch=arm_epoch,
+        display_label=lbl,
+        specialty_focus=specialty_focus,
+        suggested_role=suggested_role,
+        routing_rationale=routing_rationale,
+        benchmark_confidence=benchmark_confidence,
+        pareto_status=pareto_status,
+        capability_vector=capability_vector,
     )
 
 
@@ -297,6 +336,7 @@ def _build_demo_models() -> List[ModelSpec]:
 def build_models_from_credentials(
     creds: ResolvedCredentials,
     settings: Optional[Settings] = None,
+    include_db_tiers: bool = False,
 ) -> List[ModelSpec]:
     """Dynamically construct model catalog from resolved credentials and environment."""
     cfg = settings or default_settings
@@ -304,180 +344,48 @@ def build_models_from_credentials(
 
     # If force mock mode or zero credentials exist, return demo suite
     if cfg.mock_models_mode in ("true", "1", "yes") or not creds.has_real_providers:
-        return _build_demo_models()
+        if not include_db_tiers:
+            return _build_demo_models()
 
-    # 1. Analyzer LLM: Gemini 3.1 Flash-Lite
-    analyzer_key = (
-        creds.gemini_analyzer_api_key
-        or cfg.gemini_analyzer_api_key
-        or creds.gemini_api_key
-        or cfg.gemini_api_key
+    # 1. Analyzer LLM: Gemini 3.1 Flash-Lite, OpenAI, or OpenRouter
+    openrouter_only = (
+        creds.has_openrouter
+        and not creds.has_gemini
+        and not creds.has_groq
+        and not creds.has_openai
     )
-    analyzer_model_name = creds.gemini_analyzer_model or cfg.gemini_analyzer_model
-    if analyzer_key and analyzer_model_name:
-        m_analyzer = _build_model(
-            "analyzer",
-            analyzer_model_name,
-            analyzer_key,
-            cfg.gemini_base_url,
-            ANALYZER_DEFAULTS,
-            "Analyzer LLM",
-            "gemini",
-            model_id_override="gemini-analyzer",
-        )
-        if m_analyzer:
-            specs.append(m_analyzer)
 
-    # 2. Tier 1: Gemini 3.5 Flash-Lite
-    t1_key = (
-        creds.gemini_tier1_api_key
-        or cfg.gemini_tier1_api_key
-        or creds.gemini_api_key
-        or cfg.gemini_api_key
-    )
-    t1_model = creds.gemini_tier1_model or cfg.gemini_tier1_model
-    if t1_key and t1_model:
-        m_t1 = _build_model(
-            "tier_1",
-            t1_model,
-            t1_key,
-            cfg.gemini_base_url,
-            TIER1_DEFAULTS,
-            "Tier 1: Lightweight / Fast",
-            "gemini",
-            model_id_override="gemini-tier_1",
+    if openrouter_only or (creds.has_openrouter and not creds.has_gemini and not creds.has_openai):
+        or_an = _build_model(
+            "analyzer", cfg.openrouter_analyzer_model,
+            creds.openrouter_api_key or "", cfg.openrouter_base_url,
+            ANALYZER_DEFAULTS, "Analyzer LLM", "openrouter",
+            model_id_override="openrouter-analyzer",
         )
-        if m_t1:
-            specs.append(m_t1)
-
-    # 3. Tier 2: Groq GPT-OSS 20B
-    t2_key = (
-        creds.groq_tier2_api_key
-        or cfg.groq_tier2_api_key
-        or creds.groq_api_key
-        or cfg.groq_api_key
-    )
-    t2_model = creds.groq_tier2_model or cfg.groq_tier2_model
-    if t2_key and t2_model:
-        m_t2 = _build_model(
-            "tier_2",
-            t2_model,
-            t2_key,
-            cfg.groq_base_url,
-            TIER2_DEFAULTS,
-            "Tier 2: Fast General Purpose",
-            "groq",
-            model_id_override="groq-tier_2",
+        if or_an:
+            specs.append(or_an)
+    else:
+        analyzer_key = (
+            creds.gemini_analyzer_api_key
+            or creds.gemini_api_key
+            or cfg.gemini_analyzer_api_key
+            or cfg.gemini_api_key
         )
-        if m_t2:
-            specs.append(m_t2)
-
-    # 4. Tier 3: Gemini 3.6 Flash
-    t3_key = (
-        creds.gemini_tier3_api_key
-        or cfg.gemini_tier3_api_key
-        or creds.gemini_api_key
-        or cfg.gemini_api_key
-    )
-    t3_model = creds.gemini_tier3_model or cfg.gemini_tier3_model
-    if t3_key and t3_model:
-        m_t3 = _build_model(
-            "tier_3",
-            t3_model,
-            t3_key,
-            cfg.gemini_base_url,
-            TIER3_DEFAULTS,
-            "Tier 3: Balanced",
-            "gemini",
-            model_id_override="gemini-tier_3",
-        )
-        if m_t3:
-            specs.append(m_t3)
-
-    # 5. Tier 4: Groq Qwen3.8 27B
-    t4_key = (
-        creds.groq_tier4_api_key
-        or cfg.groq_tier4_api_key
-        or creds.groq_api_key
-        or cfg.groq_api_key
-    )
-    t4_model = creds.groq_tier4_model or cfg.groq_tier4_model
-    if t4_key and t4_model:
-        m_t4 = _build_model(
-            "tier_4",
-            t4_model,
-            t4_key,
-            cfg.groq_base_url,
-            TIER4_DEFAULTS,
-            "Tier 4: Coding Specialist",
-            "groq",
-            model_id_override="groq-tier_4",
-        )
-        if m_t4:
-            specs.append(m_t4)
-
-    # 6. Tier 5: Groq GPT-OSS 120B
-    t5_key = (
-        creds.groq_tier5_api_key
-        or cfg.groq_tier5_api_key
-        or creds.groq_api_key
-        or cfg.groq_api_key
-    )
-    t5_model = creds.groq_tier5_model or cfg.groq_tier5_model
-    if t5_key and t5_model:
-        m_t5 = _build_model(
-            "tier_5",
-            t5_model,
-            t5_key,
-            cfg.groq_base_url,
-            TIER5_DEFAULTS,
-            "Tier 5: Advanced Reasoning",
-            "groq",
-            model_id_override="groq-tier_5",
-        )
-        if m_t5:
-            specs.append(m_t5)
-
-    # 7. Tier 6: Gemini 3.8 Flash (with resilient fallback to gemini-3.5-flash)
-    t6_key = (
-        creds.gemini_tier6_api_key
-        or cfg.gemini_tier6_api_key
-        or creds.gemini_api_key
-        or cfg.gemini_api_key
-    )
-    t6_model = creds.gemini_tier6_model or cfg.gemini_tier6_model
-    t6_fallback = (
-        creds.gemini_tier6_fallback_model
-        or cfg.gemini_tier6_fallback_model
-        or "gemini-3.5-flash"
-    )
-    if t6_key and t6_model:
-        m_t6 = _build_model(
-            "tier_6",
-            t6_model,
-            t6_key,
-            cfg.gemini_base_url,
-            TIER6_DEFAULTS,
-            "Tier 6: High-Capability Gemini",
-            "gemini",
-            fallback_model=t6_fallback,
-            model_id_override="gemini-tier_6",
-        )
-        if m_t6:
-            specs.append(m_t6)
-
-    # 8. Extra / Test Providers (OpenAI, Custom, OpenRouter if configured)
-    if creds.has_openai:
-        op_fast = _build_model(
-            "tier_1", creds.fast_model or cfg.openai_model,
-            creds.openai_api_key or "", cfg.openai_base_url,
-            TIER1_DEFAULTS, "OpenAI Tier", "openai",
-            model_id_override="openai-tier_1",
-        )
-        if op_fast and not any(s.model_id == "openai-tier_1" for s in specs):
-            specs.append(op_fast)
-
-        if not any(s.tier == "analyzer" for s in specs):
+        analyzer_model_name = creds.gemini_analyzer_model or cfg.gemini_analyzer_model
+        if analyzer_key and analyzer_model_name:
+            m_analyzer = _build_model(
+                "analyzer",
+                analyzer_model_name,
+                analyzer_key,
+                cfg.gemini_base_url,
+                ANALYZER_DEFAULTS,
+                "Analyzer LLM",
+                "gemini",
+                model_id_override="gemini-analyzer",
+            )
+            if m_analyzer:
+                specs.append(m_analyzer)
+        elif creds.has_openai and not any(s.tier == "analyzer" for s in specs):
             op_an = _build_model(
                 "analyzer", cfg.openai_model,
                 creds.openai_api_key or "", cfg.openai_base_url,
@@ -486,15 +394,373 @@ def build_models_from_credentials(
             )
             if op_an:
                 specs.append(op_an)
+        elif creds.has_openrouter and not any(s.tier == "analyzer" for s in specs):
+            or_an = _build_model(
+                "analyzer", cfg.openrouter_analyzer_model,
+                creds.openrouter_api_key or "", cfg.openrouter_base_url,
+                ANALYZER_DEFAULTS, "Analyzer LLM", "openrouter",
+                model_id_override="openrouter-analyzer",
+            )
+            if or_an:
+                specs.append(or_an)
 
-    if creds.has_custom:
-        custom_spec = _build_model(
-            "custom", creds.custom_model or cfg.custom_model,
-            creds.custom_api_key or "custom-key", creds.custom_base_url or "",
-            CUSTOM_DEFAULTS, "Custom Endpoint", "custom", custom_endpoint=True
-        )
-        if custom_spec:
-            specs.append(custom_spec)
+    # 2. Dynamic DB Tiers integration when include_db_tiers=True
+    db_tiers_loaded = False
+    if include_db_tiers:
+        try:
+            from . import tiers_store
+            from . import tracker as tracker_mod
+
+            active_tracker = None
+            try:
+                active_tracker = tiers_store._get_active_tracker()
+            except Exception:
+                active_tracker = getattr(tracker_mod, "tracker", None)
+
+            latency_map = (
+                active_tracker.get_latency_map()
+                if (active_tracker and hasattr(active_tracker, "get_latency_map"))
+                else {}
+            )
+            catalog_pricing = {}
+            if active_tracker and hasattr(active_tracker, "_connect"):
+                try:
+                    with active_tracker._lock, active_tracker._connect() as conn:
+                        rows = conn.execute(
+                            "SELECT model_id, canonical_slug, input_price_per_mtok, output_price_per_mtok, context_length FROM external_model_catalog"
+                        ).fetchall()
+                        for r in rows:
+                            mid = r["model_id"]
+                            c_slug = r["canonical_slug"]
+                            in_p = r["input_price_per_mtok"]
+                            out_p = r["output_price_per_mtok"]
+                            ctx = r["context_length"]
+                            if mid:
+                                catalog_pricing[mid] = (in_p, out_p, ctx)
+                            if c_slug:
+                                catalog_pricing[c_slug] = (in_p, out_p, ctx)
+                except Exception:
+                    pass
+
+            db_tiers = tiers_store.list_tiers(include_disabled=False)
+            if db_tiers:
+                for row in db_tiers:
+                    tier_id = row["tier_id"]
+                    provider = row["provider"].lower().strip()
+                    endpoint_model = row["endpoint_model"].strip()
+                    display_label = row.get("display_label") or f"{tier_id.upper()}: {endpoint_model}"
+                    specialty_focus = row.get("specialty_focus") or "auto"
+                    fallback_model = row.get("fallback_model")
+                    arm_epoch = row.get("arm_epoch", 1)
+
+                    # Resolve API key
+                    key = None
+                    if tier_id == "tier_1" and provider in ("gemini", "google") and (creds.gemini_tier1_api_key or cfg.gemini_tier1_api_key):
+                        key = creds.gemini_tier1_api_key or cfg.gemini_tier1_api_key
+                    elif tier_id == "tier_2" and provider == "groq" and (creds.groq_tier2_api_key or cfg.groq_tier2_api_key):
+                        key = creds.groq_tier2_api_key or cfg.groq_tier2_api_key
+                    elif tier_id == "tier_3" and provider in ("gemini", "google") and (creds.gemini_tier3_api_key or cfg.gemini_tier3_api_key):
+                        key = creds.gemini_tier3_api_key or cfg.gemini_tier3_api_key
+                    elif tier_id == "tier_4" and provider == "groq" and (creds.groq_tier4_api_key or cfg.groq_tier4_api_key):
+                        key = creds.groq_tier4_api_key or cfg.groq_tier4_api_key
+                    elif tier_id == "tier_5" and provider == "groq" and (creds.groq_tier5_api_key or cfg.groq_tier5_api_key):
+                        key = creds.groq_tier5_api_key or cfg.groq_tier5_api_key
+                    elif tier_id == "tier_6" and provider in ("gemini", "google") and (creds.gemini_tier6_api_key or cfg.gemini_tier6_api_key):
+                        key = creds.gemini_tier6_api_key or cfg.gemini_tier6_api_key
+                    else:
+                        key = creds.get_key_for_provider(provider) or getattr(cfg, f"{provider}_api_key", None)
+
+                    base_url = (
+                        creds.custom_base_url if provider == "custom"
+                        else getattr(cfg, f"{provider}_base_url", "")
+                    )
+
+                    custom_endpoint = (provider == "custom" and bool(base_url))
+                    demo_mode = (not creds.has_real_providers and cfg.mock_models_mode in ("true", "1", "yes"))
+
+                    # If no key, not custom, and not demo_mode, skip this tier
+                    if not key and not custom_endpoint and not demo_mode:
+                        continue
+
+                    # Select tier_defaults according to tier_id
+                    t_idx = tier_sort_key(tier_id)
+                    tier_defaults_map = {
+                        1: TIER1_DEFAULTS,
+                        2: TIER2_DEFAULTS,
+                        3: TIER3_DEFAULTS,
+                        4: TIER4_DEFAULTS,
+                        5: TIER5_DEFAULTS,
+                        6: TIER6_DEFAULTS,
+                    }
+                    tier_defaults = tier_defaults_map.get(t_idx, CUSTOM_DEFAULTS)
+
+                    # Get metadata
+                    quality, reasoning, coding, in_price, out_price, latency, ctx = _model_metadata(
+                        provider, endpoint_model, tier_defaults
+                    )
+
+                    # Overlay catalog pricing/context if present
+                    if endpoint_model in catalog_pricing:
+                        cp_in, cp_out, cp_ctx = catalog_pricing[endpoint_model]
+                        if cp_in is not None:
+                            in_price = cp_in
+                        if cp_out is not None:
+                            out_price = cp_out
+                        if cp_ctx is not None:
+                            ctx = cp_ctx
+
+                    # Overlay EWMA latency if present
+                    model_id = f"{provider}-{tier_id}"
+                    if model_id in latency_map:
+                        latency = latency_map[model_id]
+                    elif endpoint_model in latency_map:
+                        latency = latency_map[endpoint_model]
+
+                    spec = ModelSpec(
+                        model_id=model_id,
+                        name=f"{endpoint_model} ({display_label})",
+                        provider=provider,
+                        endpoint_model=endpoint_model,
+                        api_key=key or "",
+                        base_url=base_url or "",
+                        input_price_per_mtok=in_price,
+                        output_price_per_mtok=out_price,
+                        expected_latency_ms=latency,
+                        quality=quality,
+                        reasoning=reasoning,
+                        coding=coding,
+                        context_window=ctx,
+                        tier=tier_id,
+                        fallback_model=fallback_model,
+                        demo_mode=demo_mode,
+                        custom_endpoint=custom_endpoint,
+                        arm_epoch=arm_epoch,
+                        display_label=display_label,
+                        specialty_focus=specialty_focus,
+                    )
+                    specs.append(spec)
+                db_tiers_loaded = len([s for s in specs if s.tier != "analyzer"]) > 0
+        except Exception as e:
+            logger.warning(f"Could not load dynamic tiers from SQLite: {e}")
+            db_tiers_loaded = False
+
+    # 3. OpenRouter-Only Mode (when no Gemini/Groq/OpenAI keys are present)
+    if not db_tiers_loaded:
+        if creds.has_openrouter and not creds.has_gemini and not creds.has_groq and not creds.has_openai:
+            # OpenRouter response model tiers
+            or_t1 = _build_model(
+                "tier_1", creds.fast_model or cfg.openrouter_fast_model,
+                creds.openrouter_api_key or "", cfg.openrouter_base_url,
+                TIER1_DEFAULTS, "Tier 1: Fast", "openrouter",
+                model_id_override="openrouter-tier_1",
+            )
+            if or_t1:
+                specs.append(or_t1)
+
+            or_t2 = _build_model(
+                "tier_2", cfg.openrouter_balanced_model,
+                creds.openrouter_api_key or "", cfg.openrouter_base_url,
+                TIER2_DEFAULTS, "Tier 2: Fast General", "openrouter",
+                model_id_override="openrouter-tier_2",
+            )
+            if or_t2:
+                specs.append(or_t2)
+
+            or_t3 = _build_model(
+                "tier_3", cfg.openrouter_balanced_model,
+                creds.openrouter_api_key or "", cfg.openrouter_base_url,
+                TIER3_DEFAULTS, "Tier 3: Balanced", "openrouter",
+                model_id_override="openrouter-tier_3",
+            )
+            if or_t3:
+                specs.append(or_t3)
+
+            or_t4 = _build_model(
+                "tier_4", creds.coding_model or cfg.openrouter_coding_model,
+                creds.openrouter_api_key or "", cfg.openrouter_base_url,
+                TIER4_DEFAULTS, "Tier 4: Coding Specialist", "openrouter",
+                model_id_override="openrouter-tier_4",
+            )
+            if or_t4:
+                specs.append(or_t4)
+
+            or_t5 = _build_model(
+                "tier_5", creds.reasoning_model or cfg.openrouter_reasoning_model,
+                creds.openrouter_api_key or "", cfg.openrouter_base_url,
+                TIER5_DEFAULTS, "Tier 5: Advanced Reasoning", "openrouter",
+                model_id_override="openrouter-tier_5",
+            )
+            if or_t5:
+                specs.append(or_t5)
+
+            or_t6 = _build_model(
+                "tier_6", creds.powerful_model or cfg.openrouter_powerful_model,
+                creds.openrouter_api_key or "", cfg.openrouter_base_url,
+                TIER6_DEFAULTS, "Tier 6: High Capability", "openrouter",
+                model_id_override="openrouter-tier_6",
+            )
+            if or_t6:
+                specs.append(or_t6)
+
+        else:
+            # Standard 6-tier starter models
+            # Tier 1: Gemini 3.5 Flash-Lite
+            t1_key = (
+                creds.gemini_tier1_api_key
+                or cfg.gemini_tier1_api_key
+                or creds.gemini_api_key
+                or cfg.gemini_api_key
+            )
+            t1_model = creds.gemini_tier1_model or cfg.gemini_tier1_model
+            if t1_key and t1_model:
+                m_t1 = _build_model(
+                    "tier_1",
+                    t1_model,
+                    t1_key,
+                    cfg.gemini_base_url,
+                    TIER1_DEFAULTS,
+                    "Tier 1: Lightweight / Fast",
+                    "gemini",
+                    model_id_override="gemini-tier_1",
+                )
+                if m_t1:
+                    specs.append(m_t1)
+
+            # Tier 2: Groq GPT-OSS 20B
+            t2_key = (
+                creds.groq_tier2_api_key
+                or cfg.groq_tier2_api_key
+                or creds.groq_api_key
+                or cfg.groq_api_key
+            )
+            t2_model = creds.groq_tier2_model or cfg.groq_tier2_model
+            if t2_key and t2_model:
+                m_t2 = _build_model(
+                    "tier_2",
+                    t2_model,
+                    t2_key,
+                    cfg.groq_base_url,
+                    TIER2_DEFAULTS,
+                    "Tier 2: Fast General Purpose",
+                    "groq",
+                    model_id_override="groq-tier_2",
+                )
+                if m_t2:
+                    specs.append(m_t2)
+
+            # Tier 3: Gemini 3.6 Flash
+            t3_key = (
+                creds.gemini_tier3_api_key
+                or cfg.gemini_tier3_api_key
+                or creds.gemini_api_key
+                or cfg.gemini_api_key
+            )
+            t3_model = creds.gemini_tier3_model or cfg.gemini_tier3_model
+            if t3_key and t3_model:
+                m_t3 = _build_model(
+                    "tier_3",
+                    t3_model,
+                    t3_key,
+                    cfg.gemini_base_url,
+                    TIER3_DEFAULTS,
+                    "Tier 3: Balanced",
+                    "gemini",
+                    model_id_override="gemini-tier_3",
+                )
+                if m_t3:
+                    specs.append(m_t3)
+
+            # Tier 4: Groq Qwen3.8 27B
+            t4_key = (
+                creds.groq_tier4_api_key
+                or cfg.groq_tier4_api_key
+                or creds.groq_api_key
+                or cfg.groq_api_key
+            )
+            t4_model = creds.groq_tier4_model or cfg.groq_tier4_model
+            if t4_key and t4_model:
+                m_t4 = _build_model(
+                    "tier_4",
+                    t4_model,
+                    t4_key,
+                    cfg.groq_base_url,
+                    TIER4_DEFAULTS,
+                    "Tier 4: Coding Specialist",
+                    "groq",
+                    model_id_override="groq-tier_4",
+                )
+                if m_t4:
+                    specs.append(m_t4)
+
+            # Tier 5: Groq GPT-OSS 120B
+            t5_key = (
+                creds.groq_tier5_api_key
+                or cfg.groq_tier5_api_key
+                or creds.groq_api_key
+                or cfg.groq_api_key
+            )
+            t5_model = creds.groq_tier5_model or cfg.groq_tier5_model
+            if t5_key and t5_model:
+                m_t5 = _build_model(
+                    "tier_5",
+                    t5_model,
+                    t5_key,
+                    cfg.groq_base_url,
+                    TIER5_DEFAULTS,
+                    "Tier 5: Advanced Reasoning",
+                    "groq",
+                    model_id_override="groq-tier_5",
+                )
+                if m_t5:
+                    specs.append(m_t5)
+
+            # Tier 6: Gemini 3.8 Flash
+            t6_key = (
+                creds.gemini_tier6_api_key
+                or cfg.gemini_tier6_api_key
+                or creds.gemini_api_key
+                or cfg.gemini_api_key
+            )
+            t6_model = creds.gemini_tier6_model or cfg.gemini_tier6_model
+            t6_fallback = (
+                creds.gemini_tier6_fallback_model
+                or cfg.gemini_tier6_fallback_model
+                or "gemini-3.5-flash"
+            )
+            if t6_key and t6_model:
+                m_t6 = _build_model(
+                    "tier_6",
+                    t6_model,
+                    t6_key,
+                    cfg.gemini_base_url,
+                    TIER6_DEFAULTS,
+                    "Tier 6: High-Capability Gemini",
+                    "gemini",
+                    fallback_model=t6_fallback,
+                    model_id_override="gemini-tier_6",
+                )
+                if m_t6:
+                    specs.append(m_t6)
+
+            # Extra providers
+            if creds.has_openai:
+                op_fast = _build_model(
+                    "tier_1", creds.fast_model or cfg.openai_model,
+                    creds.openai_api_key or "", cfg.openai_base_url,
+                    TIER1_DEFAULTS, "OpenAI Tier", "openai",
+                    model_id_override="openai-tier_1",
+                )
+                if op_fast and not any(s.model_id == "openai-tier_1" for s in specs):
+                    specs.append(op_fast)
+
+            if creds.has_custom:
+                custom_spec = _build_model(
+                    "custom", creds.custom_model or cfg.custom_model,
+                    creds.custom_api_key or "custom-key", creds.custom_base_url or "",
+                    CUSTOM_DEFAULTS, "Custom Endpoint", "custom", custom_endpoint=True
+                )
+                if custom_spec:
+                    specs.append(custom_spec)
 
     # Fallback to demo models if somehow zero models were instantiated
     if not specs:
@@ -513,7 +779,7 @@ class ModelRegistry:
     def from_settings(cls, settings: Optional[Settings] = None) -> "ModelRegistry":
         cfg = settings or default_settings
         creds = resolve_credentials_from_headers({}, cfg)
-        specs = build_models_from_credentials(creds, cfg)
+        specs = build_models_from_credentials(creds, cfg, include_db_tiers=False)
         return cls(specs)
 
     @classmethod
@@ -521,8 +787,9 @@ class ModelRegistry:
         cls,
         creds: ResolvedCredentials,
         settings: Optional[Settings] = None,
+        include_db_tiers: bool = True,
     ) -> "ModelRegistry":
-        specs = build_models_from_credentials(creds, settings or default_settings)
+        specs = build_models_from_credentials(creds, settings or default_settings, include_db_tiers=include_db_tiers)
         return cls(specs)
 
     def all(self) -> List[ModelSpec]:
@@ -543,8 +810,10 @@ class ModelRegistry:
         return None
 
     def get_by_tier(self, tier: str) -> Optional[ModelSpec]:
-        """Resolves model by tier name ('tier_1'..'tier_6' or legacy aliases)."""
-        t = tier.lower().strip()
+        """Resolves model by tier name ('tier_1'..'tier_n' or legacy aliases)."""
+        if not tier:
+            return None
+        t = str(tier).lower().strip()
         tier_alias = {
             "tier_1": "tier_1",
             "tier1": "tier_1",
@@ -566,7 +835,14 @@ class ModelRegistry:
             "tier_6": "tier_6",
             "tier6": "tier_6",
             "powerful": "tier_6",
-        }.get(t, t)
+        }.get(t)
+
+        if not tier_alias:
+            m = re.match(r"^tier[-_]?(\d+)$", t)
+            if m:
+                tier_alias = f"tier_{m.group(1)}"
+            else:
+                tier_alias = t
 
         # 1. Exact match on normalized tier
         for s in self._specs.values():
@@ -591,20 +867,24 @@ class ModelRegistry:
         return avail[0]
 
     def strongest(self) -> Optional[ModelSpec]:
-        """Highest-quality available model (used for baseline cost comparisons)."""
+        """Highest-capability available model across dynamic tiers."""
         avail = [m for m in self.available() if m.tier != "analyzer"]
         if not avail:
             return None
-        # Prefer Tier 6 if available
-        t6 = self.get_by_tier("tier_6")
-        if t6 and t6.available:
-            return t6
-        return max(avail, key=lambda s: s.quality)
+
+        def _sort_key(s: ModelSpec):
+            k = tier_sort_key(s.tier)
+            idx = k if k != 999 else 0
+            return (idx, s.quality)
+
+        return max(avail, key=_sort_key)
 
     def has_real(self) -> bool:
         return any(s.available and not s.demo_mode for s in self._specs.values())
 
     def to_public_list(self) -> List[dict]:
+        models = [s for s in self.all() if s.tier != "analyzer"]
+        models.sort(key=lambda s: tier_sort_key(s.tier))
         return [
             {
                 "model_id": s.model_id,
@@ -623,9 +903,16 @@ class ModelRegistry:
                 "expected_latency_ms": s.expected_latency_ms,
                 "tier": s.tier,
                 "fallback_model": s.fallback_model,
+                "arm_epoch": getattr(s, "arm_epoch", 1),
+                "display_label": getattr(s, "display_label", ""),
+                "specialty_focus": getattr(s, "specialty_focus", "auto"),
+                "suggested_role": getattr(s, "suggested_role", ""),
+                "routing_rationale": getattr(s, "routing_rationale", ""),
+                "benchmark_confidence": getattr(s, "benchmark_confidence", "low"),
+                "pareto_status": getattr(s, "pareto_status", "unranked"),
+                "capability_vector": getattr(s, "capability_vector", None),
             }
-            for s in self.all()
-            if s.tier != "analyzer"
+            for s in models
         ]
 
 

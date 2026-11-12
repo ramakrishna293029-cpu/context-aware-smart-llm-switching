@@ -102,11 +102,15 @@ DEFAULT_SYSTEM_PERSONA = (
 )
 
 
-def get_tier_persona(tier: str, custom_system_prompt: Optional[str] = None) -> str:
+def get_tier_persona(
+    tier: str,
+    custom_system_prompt: Optional[str] = None,
+    specialty_focus: Optional[str] = None,
+) -> str:
     """Returns the production persona tailored to the model's tier.
 
     If a custom_system_prompt is provided by the user/session, appends formatting guidelines.
-    Falls back gracefully to DEFAULT_SYSTEM_PERSONA for any unrecognized tier.
+    Falls back to specialty_focus or DEFAULT_SYSTEM_PERSONA for arbitrary dynamic tiers (tier_7+).
     """
     if custom_system_prompt and custom_system_prompt.strip():
         base = custom_system_prompt.strip()
@@ -122,7 +126,22 @@ def get_tier_persona(tier: str, custom_system_prompt: Optional[str] = None) -> s
         return DEFAULT_SYSTEM_PERSONA
 
     norm_tier = str(tier).lower().strip().replace("-", "_")
-    return MODEL_TIER_PERSONAS.get(norm_tier, DEFAULT_SYSTEM_PERSONA)
+    if norm_tier in MODEL_TIER_PERSONAS:
+        return MODEL_TIER_PERSONAS[norm_tier]
+
+    if specialty_focus:
+        f = specialty_focus.lower().strip()
+        focus_map = {
+            "coding": PERSONA_CODING,
+            "reasoning": PERSONA_REASONING,
+            "fast": PERSONA_FAST,
+            "balanced": PERSONA_BALANCED,
+            "powerful": PERSONA_POWERFUL,
+        }
+        if f in focus_map:
+            return focus_map[f]
+
+    return DEFAULT_SYSTEM_PERSONA
 
 
 def estimate_tokens(text: str) -> int:

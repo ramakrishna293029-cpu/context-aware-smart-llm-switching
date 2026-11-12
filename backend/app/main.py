@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import os
+import sqlite3
 import threading
 import time
 from collections import defaultdict
@@ -37,6 +38,7 @@ from .adapters.gemini import GeminiAdapter
 from .adapters.mock import MockAdapter
 from .adapters.openai import OpenAICompatibleAdapter
 from .analyzer_llm import AnalyzerDecision
+from .analyzer_llm import clear_routing_cache
 from .config import settings
 from .context import build_messages, estimate_tokens
 from .eligibility import eligibility_filter
@@ -53,7 +55,7 @@ from .pipeline import (
     iter_chat_sse,
     run_unary_chat,
 )
-from .registry import ModelRegistry, ModelSpec, registry as default_registry
+from .registry import ModelRegistry, ModelSpec, registry as default_registry, tier_sort_key
 from .router import STRATEGIES
 from .schemas import (
     AnalyzerInfo,
@@ -73,11 +75,17 @@ from .schemas import (
     ProviderStatusItem,
     ProviderTestResponse,
     RoutePreviewRequest,
+    TierCreateRequest,
+    TierAssignRequest,
+    TierReorderRequest,
 )
 from .security import (
     ResolvedCredentials,
     resolve_request_credentials,
+    validate_outbound_url,
+    is_trusted_proxy,
 )
+from . import tiers_store
 from .tracker import estimate_cost_usd, tracker
 
 STATIC_DIR = Path(settings.static_dir)
@@ -225,17 +233,20 @@ class ProviderTestPayload(BaseModel):
 # Helper Functions
 # ---------------------------------------------------------------------------
 def _check_rate_limit(request: Optional[Request] = None):
-    """Enforces client IP rate limit."""
+    """Enforces client IP rate limit with trusted proxy check."""
     if request is None:
         return
     max_rate = int(os.environ.get("RATE_LIMIT_MAX_PER_MINUTE", str(_RATE_MAX)))
     if max_rate <= 0:
         return
-    client_ip = (
-        request.headers.get("x-forwarded-for", "").split(",")[0].strip()
-        or (request.client.host if request.client else "testclient")
-        or "testclient"
-    )
+    direct_ip = request.client.host if request.client else "testclient"
+    if is_trusted_proxy(direct_ip, settings.trusted_proxies):
+        client_ip = (
+            request.headers.get("x-forwarded-for", "").split(",")[0].strip()
+            or direct_ip
+        )
+    else:
+        client_ip = direct_ip
     now = time.monotonic()
     with _rate_hits_lock:
         hits = _rate_hits[client_ip]
@@ -247,13 +258,19 @@ def _check_rate_limit(request: Optional[Request] = None):
 
 def _check_daily_budget():
     """Enforces daily and monthly spending caps if configured."""
+    if getattr(tracker, "_budget_cache", None) is not None:
+        if (
+            tracker._budget_cache.get("daily_budget_usd") != getattr(settings, "daily_budget_usd", 0.0)
+            or tracker._budget_cache.get("monthly_budget_usd") != getattr(settings, "monthly_budget_usd", 0.0)
+        ):
+            tracker._budget_cache = None
     check_spend_budgets()
 
 
 def _get_request_context(request: Optional[Request] = None) -> tuple[ResolvedCredentials, ModelRegistry]:
     """Extracts credentials and builds dynamic request-scoped ModelRegistry."""
     creds = resolve_request_credentials(request, settings)
-    reg = ModelRegistry.from_credentials(creds, settings)
+    reg = ModelRegistry.from_credentials(creds, settings, include_db_tiers=True)
     return creds, reg
 
 
@@ -276,12 +293,20 @@ async def favicon():
 @app.get("/health")
 async def health(request: Request):
     creds, reg = _get_request_context(request)
+    response_tiers = [m for m in reg.available() if m.tier != "analyzer"]
+    tier_count = len(response_tiers)
+    tiers_dict = {}
+    for m in reg.available():
+        tiers_dict[m.tier] = m.endpoint_model
+    if "analyzer" not in tiers_dict:
+        tiers_dict["analyzer"] = settings.gemini_analyzer_model
+
     return {
         "status": "ok",
         "mode": "real" if reg.has_real() else "demo",
-        "architecture": "Context-Aware Smart LLM Switching (Disjoint LinUCB Contextual Router + 6 Response Model Tiers)",
+        "architecture": f"Context-Aware Smart LLM Switching (Disjoint LinUCB Contextual Router + {tier_count} Response Model Tiers)",
         "version": "3.0.0",
-        "models_count": len([m for m in reg.available() if m.tier != "analyzer"]),
+        "models_count": tier_count,
         "providers": {
             "gemini": creds.has_gemini,
             "groq": creds.has_groq,
@@ -289,16 +314,7 @@ async def health(request: Request):
             "openai": creds.has_openai,
             "custom": creds.has_custom,
         },
-        "tiers": {
-            "analyzer": settings.gemini_analyzer_model,
-            "tier_1": settings.gemini_tier1_model,
-            "tier_2": settings.groq_tier2_model,
-            "tier_3": settings.gemini_tier3_model,
-            "tier_4": settings.groq_tier4_model,
-            "tier_5": settings.groq_tier5_model,
-            "tier_6": settings.gemini_tier6_model,
-            "tier_6_fallback": settings.gemini_tier6_fallback_model,
-        },
+        "tiers": tiers_dict,
     }
 
 
@@ -340,7 +356,7 @@ async def provider_health(request: Request):
     async def _check_openrouter():
         if not creds.has_openrouter:
             return "openrouter", ProviderStatusItem(status="missing_api_key")
-        m = reg.get_by_provider_and_tier("openrouter", "fast-backup") or reg.get_by_provider_and_tier("openrouter", "powerful")
+        m = next((m for m in reg.available() if m.provider == "openrouter"), None)
         if not m:
             return "openrouter", ProviderStatusItem(status="disabled")
         try:
@@ -410,6 +426,18 @@ async def test_single_provider(provider: str, request: Request, req: Optional[Pr
     if not model_name:
         spec = reg.get_by_provider_and_tier(prov, "tier_1") or reg.get_by_provider_and_tier(prov, "tier_2") or reg.get_analyzer()
         model_name = spec.endpoint_model if spec else "default"
+
+    # Outbound URL security validation (SSRF defense)
+    if req and req.base_url:
+        try:
+            validate_outbound_url(req.base_url)
+        except Exception as exc:
+            return ProviderTestResponse(
+                ok=False,
+                message=f"Failed security validation: {exc}",
+                latency_ms=0.0,
+                model=model_name or "default",
+            )
 
     test_spec = ModelSpec(
         model_id=f"{prov}-test",
@@ -801,14 +829,21 @@ async def run_benchmark(req: BenchmarkRunRequest, request: Request):
         raise HTTPException(status_code=422, detail="At least one benchmark query is required.")
 
     available = reg.available()
-    powerful_model = reg.get_by_tier("tier_6") or reg.strongest()
-    fast_model = reg.get_by_tier("tier_1") or reg.get_by_tier("tier_2")
-    coding_model = reg.get_by_tier("tier_4")
-    if not powerful_model or not (fast_model or coding_model):
+    non_analyzer = sorted(
+        [m for m in available if m.tier != "analyzer"],
+        key=lambda m: (tier_sort_key(m.tier), m.quality),
+    )
+    if not non_analyzer:
         raise HTTPException(
             status_code=503,
-            detail="Benchmark requires Tier 6 baseline and response models in the registry.",
+            detail="Benchmark requires response models in the registry.",
         )
+
+    powerful_model = reg.strongest() or non_analyzer[-1]
+    fast_model = reg.get_by_tier("tier_1") or non_analyzer[0]
+    coding_model = reg.get_by_tier("tier_4") or (
+        non_analyzer[len(non_analyzer) // 2] if len(non_analyzer) > 1 else non_analyzer[0]
+    )
 
     execution_mode = "real" if reg.has_real() else "demo"
 
@@ -934,6 +969,7 @@ async def run_benchmark(req: BenchmarkRunRequest, request: Request):
 @app.get("/api/settings")
 async def get_settings(request: Request):
     creds, reg = _get_request_context(request)
+    avail_tiers = [m.tier for m in reg.available() if m.tier != "analyzer"]
     return {
         "analyzer_model": creds.gemini_analyzer_model or settings.gemini_analyzer_model,
         "tier_1_model": creds.gemini_tier1_model or settings.gemini_tier1_model,
@@ -948,9 +984,116 @@ async def get_settings(request: Request):
         "request_timeout_seconds": settings.request_timeout_seconds,
         "has_gemini_key": creds.has_gemini,
         "has_groq_key": creds.has_groq,
+        "has_openrouter_key": creds.has_openrouter,
         "has_openai_key": creds.has_openai,
         "has_custom": creds.has_custom,
+        "max_tiers": settings.max_tiers,
+        "tiers_count": len(avail_tiers),
+        "dynamic_tiers": avail_tiers,
     }
+
+
+# ---------------------------------------------------------------------------
+# Dynamic Tiers Endpoints
+# ---------------------------------------------------------------------------
+@app.get("/api/tiers")
+async def list_tiers(request: Request):
+    """Returns currently configured and enabled dynamic tiers along with max_tiers limit."""
+    _check_rate_limit(request)
+    tiers = tiers_store.list_tiers(include_disabled=False)
+    return {
+        "tiers": tiers,
+        "max_tiers": settings.max_tiers,
+    }
+
+
+@app.post("/api/tiers", status_code=201)
+async def create_tier(req: TierCreateRequest, request: Request):
+    """Adds a new sequential tier, clears routing/completion caches."""
+    _check_rate_limit(request)
+    try:
+        tier = tiers_store.add_tier(
+            provider=req.provider,
+            endpoint_model=req.endpoint_model,
+            display_label=req.display_label,
+            specialty_focus=req.specialty_focus,
+            fallback_model=req.fallback_model,
+            custom_alias=req.custom_alias,
+            max_tiers=settings.max_tiers,
+        )
+        clear_routing_cache()
+        clear_completion_cache()
+        return tier
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+    except sqlite3.IntegrityError as e:
+        raise HTTPException(status_code=409, detail=str(e))
+
+
+@app.put("/api/tiers/{tier_id}")
+async def update_tier(tier_id: str, req: TierAssignRequest, request: Request):
+    """Updates model assignment on an existing tier, bumping arm_epoch if identity changed."""
+    _check_rate_limit(request)
+    try:
+        updated = tiers_store.assign_model(
+            tier_id=tier_id,
+            provider=req.provider,
+            endpoint_model=req.endpoint_model,
+            fallback_model=req.fallback_model,
+            specialty_focus=req.specialty_focus,
+        )
+        clear_routing_cache()
+        clear_completion_cache()
+        return updated
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.delete("/api/tiers/{tier_id}")
+async def delete_tier(tier_id: str, request: Request):
+    """Soft-deletes a tier if at least 2 enabled tiers remain."""
+    _check_rate_limit(request)
+    try:
+        deleted = tiers_store.delete_tier(tier_id)
+        clear_routing_cache()
+        clear_completion_cache()
+        return deleted
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/tiers/{tier_id}/restore")
+async def restore_tier(tier_id: str, request: Request):
+    """Restores a soft-deleted tier, keeping original position."""
+    _check_rate_limit(request)
+    try:
+        restored = tiers_store.restore_tier(tier_id)
+        clear_routing_cache()
+        clear_completion_cache()
+        return restored
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
+
+
+@app.post("/api/tiers/reorder")
+async def reorder_tiers(req: TierReorderRequest, request: Request):
+    """Reorders all tiers by tier_order ASC."""
+    _check_rate_limit(request)
+    try:
+        reordered = tiers_store.reorder_tiers(req.ordered_tier_ids)
+        clear_routing_cache()
+        clear_completion_cache()
+        return {"tiers": reordered}
+    except KeyError as e:
+        raise HTTPException(status_code=404, detail=str(e))
+    except ValueError as e:
+        raise HTTPException(status_code=400, detail=str(e))
 
 
 # Mount Frontend / Static Files directory if it exists

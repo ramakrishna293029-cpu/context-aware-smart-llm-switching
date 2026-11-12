@@ -173,6 +173,26 @@ class Settings:
         default_factory=lambda: os.getenv("CUSTOM_MODEL", "default").strip()
     )
 
+    # External Catalog & Benchmarks Feeds
+    artificial_analysis_api_key: str = field(
+        default_factory=lambda: os.getenv("ARTIFICIAL_ANALYSIS_API_KEY", "").strip()
+    )
+    huggingface_token: str = field(
+        default_factory=lambda: os.getenv("HUGGINGFACE_TOKEN", "").strip()
+    )
+    max_tiers: int = field(
+        default_factory=lambda: max(2, _env_int("MAX_TIERS", 24))
+    )
+    openrouter_catalog_ttl_seconds: int = field(
+        default_factory=lambda: max(60, _env_int("OPENROUTER_CATALOG_TTL_SECONDS", 3600))
+    )
+    benchmarks_ttl_seconds: int = field(
+        default_factory=lambda: max(60, _env_int("BENCHMARKS_TTL_SECONDS", 21600))
+    )
+    trusted_proxies: str = field(
+        default_factory=lambda: os.getenv("TRUSTED_PROXIES", "").strip()
+    )
+
     # Legacy model aliases
     analyzer_model: str = field(
         default_factory=lambda: os.getenv("GEMINI_ANALYZER_MODEL", "gemini-3.1-flash-lite").strip()
@@ -265,7 +285,12 @@ class Settings:
 
     @property
     def has_analyzer(self) -> bool:
-        return bool(self.gemini_analyzer_api_key or self.gemini_api_key)
+        return bool(
+            self.gemini_analyzer_api_key
+            or self.gemini_api_key
+            or self.openrouter_api_key
+            or self.openai_api_key
+        )
 
     @property
     def has_gemini(self) -> bool:

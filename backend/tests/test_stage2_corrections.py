@@ -231,7 +231,7 @@ class TestHealthArchitectureDescription:
         data = resp.json()
         assert "Context-Aware Smart LLM Switching" in data["architecture"]
         assert "LinUCB" in data["architecture"]
-        assert "6 Response Model Tiers" in data["architecture"]
+        assert "Response Model Tiers" in data["architecture"]
 
 
 # ===========================================================================

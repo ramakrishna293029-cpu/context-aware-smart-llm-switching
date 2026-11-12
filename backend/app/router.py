@@ -17,7 +17,7 @@ from typing import Dict, List, Optional, Set, Tuple
 from .analyzer_llm import AnalyzerDecision
 from .bayesian import ModelHealthTracker, global_health_tracker
 from .config import settings
-from .registry import ModelRegistry, ModelSpec, registry as default_registry
+from .registry import ModelRegistry, ModelSpec, registry as default_registry, tier_sort_key
 from .schemas import CandidateInfo
 
 
@@ -427,23 +427,36 @@ class SmartRouter:
         if key == "lowest_cost":
             if decision.reasoning_required and decision.complexity_score >= 0.85:
                 return pool
-            filtered = [m for m in pool if m.tier not in ("tier_6", "powerful")]
+            filtered = [
+                m for m in pool
+                if m.tier not in ("tier_6", "powerful") and tier_sort_key(m.tier) < 6
+            ]
+            if not filtered:
+                filtered = pool
             if decision.coding_required:
                 codingish = [
                     m for m in filtered
-                    if m.tier in ("tier_4", "tier_1", "tier_2", "coding") or m.coding >= 0.6
+                    if m.tier in ("tier_4", "tier_1", "tier_2", "coding")
+                    or getattr(m, "specialty_focus", "auto") == "coding"
+                    or m.coding >= 0.6
                 ]
                 filtered = codingish or filtered
             return filtered or pool
         if key == "fastest":
             if decision.reasoning_required:
                 return pool
-            filtered = [m for m in pool if m.tier not in ("tier_5", "tier_6", "reasoning", "powerful")]
+            filtered = [
+                m for m in pool
+                if m.tier not in ("tier_5", "tier_6", "reasoning", "powerful")
+                and (tier_sort_key(m.tier) < 5 or m.expected_latency_ms <= 400)
+            ]
             return filtered or pool
         if key == "highest_quality":
             strong = [
                 m for m in pool
-                if m.quality >= 0.8 or m.tier in ("tier_4", "tier_5", "tier_6", "coding", "reasoning", "powerful")
+                if m.quality >= 0.8
+                or m.tier in ("tier_4", "tier_5", "tier_6", "coding", "reasoning", "powerful")
+                or tier_sort_key(m.tier) >= 4
             ]
             return strong or pool
         return pool

@@ -14,6 +14,7 @@ class ChatRequest(BaseModel):
     query: str = Field(min_length=1, max_length=20000, description="User prompt")
     history: List[ChatMessage] = Field(default_factory=list, description="Prior conversational turns")
     messages: Optional[List[ChatMessage]] = Field(default=None, description="Alias for history")
+    conversation_id: Optional[str] = Field(default=None, description="Client conversation identifier for sticky pinning")
     strategy: Literal["balanced", "lowest_cost", "fastest", "highest_quality"] = Field(
         default="balanced", description="Routing strategy"
     )
@@ -55,7 +56,7 @@ class AnalyzerInfo(BaseModel):
     provider: str
     task_type: Literal["coding", "general", "reasoning", "factual", "math"] | str
     complexity: Literal["low", "medium", "high"] | str = "medium"
-    required_capability: Literal["tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6"] | str = "tier_1"
+    required_capability: str = "tier_1"
     reason: str
     input_tokens: Optional[int] = None
     output_tokens: Optional[int] = None
@@ -81,6 +82,8 @@ class ModelInfo(BaseModel):
     mode: Literal["real", "demo"] = "real"
     strategy: str = "balanced"
     reason: str
+    arm_epoch: Optional[int] = 1
+    routing_rationale: Optional[str] = None
 
 
 # --- Full Response Schema ---
@@ -135,6 +138,8 @@ class ChatResponse(BaseModel):
 class RoutePreviewRequest(BaseModel):
     query: str = Field(min_length=1, description="User prompt")
     history: List[ChatMessage] = Field(default_factory=list, description="Prior conversational turns")
+    conversation_id: Optional[str] = Field(default=None, description="Conversation session ID")
+    deadline_ms: Optional[float] = Field(default=None, description="Latency deadline in ms")
     strategy: Optional[str] = "balanced"
     max_budget_usd: Optional[float] = Field(default=None, description="Maximum budget cap in USD")
     estimated_input_tokens: Optional[int] = None
@@ -288,3 +293,32 @@ class ModelPublicItem(BaseModel):
     expected_latency_ms: float
     tier: str
     fallback_model: Optional[str] = None
+    arm_epoch: Optional[int] = 1
+    display_label: Optional[str] = ""
+    specialty_focus: Optional[str] = "auto"
+    suggested_role: Optional[str] = ""
+    routing_rationale: Optional[str] = ""
+    benchmark_confidence: Optional[str] = "low"
+    pareto_status: Optional[str] = "unranked"
+    capability_vector: Optional[Dict[str, float]] = None
+
+
+# --- Tier CRUD Schemas ---
+class TierCreateRequest(BaseModel):
+    provider: str
+    endpoint_model: str
+    display_label: Optional[str] = None
+    specialty_focus: str = "auto"
+    fallback_model: Optional[str] = None
+    custom_alias: Optional[str] = None
+
+
+class TierAssignRequest(BaseModel):
+    provider: str
+    endpoint_model: str
+    fallback_model: Optional[str] = None
+    specialty_focus: Optional[str] = None
+
+
+class TierReorderRequest(BaseModel):
+    ordered_tier_ids: List[str]

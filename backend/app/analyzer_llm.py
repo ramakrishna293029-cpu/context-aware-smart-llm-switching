@@ -19,7 +19,7 @@ from typing import Dict, List, Optional
 
 from .adapters.base import LLMResult, adapter_factory
 from .analyzer import _check_greeting, _fallback_heuristics, _try_solve_simple_arithmetic
-from .registry import ModelRegistry, ModelSpec, registry
+from .registry import ModelRegistry, ModelSpec, registry, tier_sort_key
 from .schemas import AnalyzerInfo, ChatMessage
 
 JSON_FENCE = re.compile(r"```(?:json)?\s*(.*?)\s*```", re.DOTALL)
@@ -213,30 +213,38 @@ def _extract_json(text: str) -> dict:
 
 
 def _build_analyzer_messages(query: str, history: List[ChatMessage], available: List[ModelSpec]) -> List[ChatMessage]:
-    """Builds prompt instructing Gemini 3.1 Flash-Lite Analyzer to return structured Box 3 JSON."""
-    system_prompt = """You are the Analyzer LLM for Context-Aware Smart LLM Switching.
+    """Builds prompt instructing Analyzer LLM to return structured Box 3 JSON."""
+    active_tiers = [m for m in available if m.tier != "analyzer"]
+    tier_lines = []
+    for m in sorted(active_tiers, key=lambda x: tier_sort_key(x.tier)):
+        tier_lines.append(f"- {m.tier}: {m.name} ({m.provider}) - specialty: {getattr(m, 'specialty_focus', 'auto')}")
+    tiers_doc = "\n".join(tier_lines) if tier_lines else (
+        "- tier_1: Lightweight / Fast\n"
+        "- tier_2: Fast General Purpose\n"
+        "- tier_3: Balanced\n"
+        "- tier_4: Coding Specialist\n"
+        "- tier_5: Advanced Reasoning\n"
+        "- tier_6: High-Capability"
+    )
+
+    system_prompt = f"""You are the Analyzer LLM for Context-Aware Smart LLM Switching.
 Your job is to analyze the incoming user query and conversation context, determine the task type, complexity, and required capability tier, and output a strictly valid JSON object matching Box 3:
-{
+{{
   "task_type": "coding" | "general" | "reasoning" | "factual" | "math",
   "complexity": "low" | "medium" | "high",
-  "required_capability": "tier_1" | "tier_2" | "tier_3" | "tier_4" | "tier_5" | "tier_6",
+  "required_capability": "tier_1" | "tier_2" | ... | "tier_n",
   "reason": "Concise justification for the capability and tier selection."
-}
+}}
 
 MODEL TIER ARCHITECTURE & CAPABILITIES:
-- tier_1: Gemini 3.5 Flash-Lite (Lightweight / Fast) - Simple factual queries, short definitions, greetings, basic translations, low complexity.
-- tier_2: Groq GPT-OSS 20B (Fast General Purpose) - Fast conversational text generation, general drafting, medium-low complexity.
-- tier_3: Gemini 3.6 Flash (Balanced) - Balanced general queries, structured explanations, moderate complexity factual & analytical questions.
-- tier_4: Groq Qwen3.8 27B (Coding Specialist) - Programming, debugging, SQL queries, algorithms (quicksort, binary search, dijkstra), syntax, code refactoring.
-- tier_5: Groq GPT-OSS 120B (Advanced Reasoning) - Complex multi-step reasoning, mathematical proofs, logic puzzles, deep architecture trade-offs.
-- tier_6: Gemini 3.8 Flash (High-Capability Gemini) - Frontier multi-domain problems, comprehensive synthesis, critical complex systems analysis.
+{tiers_doc}
 
 RULES:
-1. Programming/coding/debugging/algorithms MUST select "tier_4" (or "tier_5"/"tier_6" for massive system architectures).
-2. Advanced reasoning/math proofs/logic puzzles MUST select "tier_5" (or "tier_6" for high complexity).
+1. Programming/coding/debugging/algorithms MUST select a coding specialist tier (e.g. "tier_4" or dynamic coding tier).
+2. Advanced reasoning/math proofs/logic puzzles MUST select a reasoning tier (e.g. "tier_5", "tier_6", or dynamic reasoning tier).
 3. Simple greetings, basic facts, short definitions MUST select "tier_1" or "tier_2".
-4. Moderate complexity general/factual tasks MUST select "tier_3".
-5. Highly complex synthesis and critical architecture design MUST select "tier_6".
+4. Moderate complexity general/factual tasks MUST select "tier_3" or a balanced tier.
+5. Highly complex synthesis and critical architecture design MUST select the highest available tier.
 
 Return ONLY the strictly valid JSON object."""
 
@@ -251,8 +259,13 @@ Return ONLY the strictly valid JSON object."""
     return messages
 
 
-def _normalize_required_capability(raw_tier: Optional[str], task_type: str, complexity: str) -> str:
-    """Normalizes any tier string to standard tier_1 .. tier_6."""
+def _normalize_required_capability(
+    raw_tier: Optional[str],
+    task_type: str,
+    complexity: str,
+    available_tiers: Optional[List[str]] = None,
+) -> str:
+    """Normalizes any tier string to standard tier_1 .. tier_n, mapping to available tiers."""
     raw = str(raw_tier or "").lower().strip()
     tier_map = {
         "tier_1": "tier_1", "tier1": "tier_1", "fast": "tier_1", "fast-backup": "tier_1",
@@ -262,10 +275,38 @@ def _normalize_required_capability(raw_tier: Optional[str], task_type: str, comp
         "tier_5": "tier_5", "tier5": "tier_5", "reasoning": "tier_5", "reasoning-backup": "tier_5",
         "tier_6": "tier_6", "tier6": "tier_6", "powerful": "tier_6",
     }
+    candidate = None
     if raw in tier_map:
-        return tier_map[raw]
+        candidate = tier_map[raw]
+    else:
+        m = re.match(r"^tier[-_]?(\d+)$", raw)
+        if m:
+            candidate = f"tier_{m.group(1)}"
 
-    # Deduce from task_type and complexity if unrecognized
+    if candidate:
+        if not available_tiers or candidate in available_tiers:
+            return candidate
+
+    if available_tiers:
+        sorted_tiers = sorted(available_tiers, key=tier_sort_key)
+        if task_type == "coding":
+            if "tier_4" in available_tiers:
+                return "tier_4"
+            return sorted_tiers[-1]
+        if task_type in ("reasoning", "math"):
+            if complexity == "high":
+                return sorted_tiers[-1]
+            if "tier_5" in available_tiers:
+                return "tier_5"
+            return sorted_tiers[-1]
+        if complexity == "high":
+            return sorted_tiers[-1]
+        if complexity == "medium":
+            mid_idx = len(sorted_tiers) // 2
+            return sorted_tiers[mid_idx]
+        return sorted_tiers[0]
+
+    # Deduce from task_type and complexity if unrecognized and no available_tiers given
     if task_type == "coding":
         return "tier_4"
     if task_type in ("reasoning", "math"):
@@ -365,12 +406,20 @@ async def run_analyzer(
 
     messages = _build_analyzer_messages(query, history, avail_models)
 
-    # 3. Invoke Analyzer model (Gemini 3.1 Flash-Lite)
+    # 3. Invoke Analyzer model (Gemini 3.1 Flash-Lite, OpenRouter, or OpenAI)
     t0 = time.perf_counter()
     try:
         adapter = adapter_factory.get(active_analyzer.provider)
-        result = await adapter.generate(active_analyzer, messages, json_mode=True)
-        decision_dict = _extract_json(result.text)
+        try:
+            result = await adapter.generate(active_analyzer, messages, json_mode=True)
+            decision_dict = _extract_json(result.text)
+        except Exception as e_json:
+            if active_analyzer.provider != "gemini":
+                # Retry once without json_mode for non-Gemini providers
+                result = await adapter.generate(active_analyzer, messages, json_mode=False)
+                decision_dict = _extract_json(result.text)
+            else:
+                raise e_json
     except Exception:
         # Fallback to deterministic heuristics
         decision_dict = _fallback_heuristics(query, history)
@@ -408,8 +457,11 @@ async def run_analyzer(
     else:
         complexity = "medium"
 
+    avail_tier_names = [m.tier for m in avail_models if m.tier != "analyzer"]
     raw_req_cap = decision_dict.get("required_capability") or decision_dict.get("target_tier")
-    required_capability = _normalize_required_capability(raw_req_cap, task_type, complexity)
+    required_capability = _normalize_required_capability(
+        raw_req_cap, task_type, complexity, available_tiers=avail_tier_names
+    )
 
     reason = str(decision_dict.get("reason") or f"Routed to {required_capability} based on task analysis.").strip()
 
@@ -423,7 +475,12 @@ async def run_analyzer(
     if has_code_intent:
         task_type = "coding"
         if required_capability in ("tier_1", "tier_2", "tier_3"):
-            required_capability = "tier_4"
+            if "tier_4" in avail_tier_names:
+                required_capability = "tier_4"
+            else:
+                coding_tiers = [m.tier for m in avail_models if getattr(m, "specialty_focus", "auto") == "coding"]
+                if coding_tiers:
+                    required_capability = coding_tiers[0]
 
     # Numeric complexity score
     if complexity == "low":
@@ -445,16 +502,26 @@ async def run_analyzer(
     if len(history) > 0 and any(k in q_lower for k in ("history", "above", "earlier", "previous", "context", "before", "last turn", "we discussed", "you said")):
         context_required = True
 
-    # Provider map for the 6 tiers
-    provider_map = {
-        "tier_1": "gemini",
-        "tier_2": "groq",
-        "tier_3": "gemini",
-        "tier_4": "groq",
-        "tier_5": "groq",
-        "tier_6": "gemini",
-    }
-    target_provider = provider_map.get(required_capability, "gemini")
+    # Resolve target_provider dynamically from avail_models matching required_capability
+    matching_spec = next(
+        (m for m in avail_models if m.tier == required_capability and m.available),
+        None,
+    )
+    if matching_spec:
+        target_provider = matching_spec.provider
+    else:
+        provider_map = {
+            "tier_1": "gemini",
+            "tier_2": "groq",
+            "tier_3": "gemini",
+            "tier_4": "groq",
+            "tier_5": "groq",
+            "tier_6": "gemini",
+        }
+        target_provider = provider_map.get(
+            required_capability,
+            avail_models[0].provider if avail_models else "gemini",
+        )
 
     # In demo simulation mode, check if answer was provided
     answer_mode = str(decision_dict.get("answer_mode", "switch")).lower().strip()
