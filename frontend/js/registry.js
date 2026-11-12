@@ -359,7 +359,8 @@ export function renderTierStack(tiers) {
     const tierBadge = formatTierBadge(tierId);
     const order = Number(t.tier_order ?? (idx + 1));
     const hueClass = `tier-hue-${idx % 8}`;
-    const canDelete = (order >= 7 || t.is_core === false || idx >= 6) && list.length >= 3;
+    const isStarter = /^tier_[1-6]$/.test(tierId) || t.is_core === true;
+    const canDelete = !isStarter && list.length >= 3;
     const isOptimal = String(t.pareto_status || "optimal").toLowerCase() === "optimal";
     const paretoLabel = isOptimal ? "Optimal" : `Dominated${t.dominator_model ? ` by ${t.dominator_model}` : ""}`;
     const capabilities = t.capabilities || {};
@@ -738,6 +739,8 @@ export function setupModelRegistryView() {
           });
         } catch (err) {
           showToast(err?.message || "Failed to delete tier", "error");
+        } finally {
+          confirmDel.disabled = false;
         }
         return;
       }
@@ -798,7 +801,7 @@ export function setupModelRegistryView() {
           let remoteMatches = [];
           if (query.length >= 2) {
             try {
-              const orRes = await fetchOpenRouterModels({ search: query, limit: 10 });
+              const orRes = await fetchOpenRouterModels({ search: query, limit: 10 }, _pickerAbort.signal);
               const orList = Array.isArray(orRes) ? orRes : (orRes?.data || orRes?.models || []);
               remoteMatches = orList.map((m) => ({
                 provider: "openrouter",
@@ -820,8 +823,8 @@ export function setupModelRegistryView() {
           if (!combined.length) {
             dropdown.innerHTML = `<div class="model-picker-option text-muted">No models matching "${escapeHtml(query)}"</div>`;
           } else {
-            dropdown.innerHTML = combined.slice(0, 15).map((m) => `
-              <div class="model-picker-option" role="option" data-tier-id="${escapeHtml(tierId)}" data-provider="${escapeHtml(m.provider)}" data-endpoint-model="${escapeHtml(m.endpoint_model)}">
+            dropdown.innerHTML = combined.slice(0, 15).map((m, optIdx) => `
+              <div class="model-picker-option" id="opt-${escapeHtml(tierId)}-${optIdx}" role="option" data-tier-id="${escapeHtml(tierId)}" data-provider="${escapeHtml(m.provider)}" data-endpoint-model="${escapeHtml(m.endpoint_model)}">
                 <span class="model-picker-option-name">${escapeHtml(m.name)}</span>
                 <span class="model-picker-option-sub">${escapeHtml(m.provider)} · ${escapeHtml(m.endpoint_model)} ${escapeHtml(m.cost)}</span>
               </div>
@@ -836,6 +839,43 @@ export function setupModelRegistryView() {
           }
         }
       }, 180);
+    });
+
+    // Keyboard navigation in model picker
+    tierStackEl.addEventListener("keydown", (e) => {
+      const input = e.target.closest(".model-picker-input");
+      if (!input) return;
+      const tierId = input.getAttribute("data-tier-id");
+      const dropdown = $(`model-picker-listbox-${tierId}`);
+      if (!dropdown || dropdown.classList.contains("hidden")) return;
+
+      const options = Array.from(dropdown.querySelectorAll(".model-picker-option[data-endpoint-model]"));
+      if (!options.length) return;
+
+      const activeIdx = options.findIndex((opt) => opt.classList.contains("active"));
+
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        const nextIdx = activeIdx < options.length - 1 ? activeIdx + 1 : 0;
+        options.forEach((opt, i) => opt.classList.toggle("active", i === nextIdx));
+        options[nextIdx]?.scrollIntoView({ block: "nearest" });
+        input.setAttribute("aria-activedescendant", options[nextIdx]?.id || "");
+      } else if (e.key === "ArrowUp") {
+        e.preventDefault();
+        const prevIdx = activeIdx > 0 ? activeIdx - 1 : options.length - 1;
+        options.forEach((opt, i) => opt.classList.toggle("active", i === prevIdx));
+        options[prevIdx]?.scrollIntoView({ block: "nearest" });
+        input.setAttribute("aria-activedescendant", options[prevIdx]?.id || "");
+      } else if (e.key === "Enter") {
+        if (activeIdx >= 0 && options[activeIdx]) {
+          e.preventDefault();
+          options[activeIdx].click();
+        }
+      } else if (e.key === "Escape") {
+        e.preventDefault();
+        dropdown.classList.add("hidden");
+        input.setAttribute("aria-expanded", "false");
+      }
     });
 
     // Close dropdown on focusout if target is outside picker

@@ -200,7 +200,7 @@ def reorder_tiers(ordered_tier_ids: List[str]) -> List[Dict[str, Any]]:
                 (order, now_iso, tid),
             )
         conn.commit()
-    return list_tiers(include_disabled=True)
+    return list_tiers(include_disabled=False)
 
 
 def delete_tier(tier_id: str) -> Dict[str, Any]:

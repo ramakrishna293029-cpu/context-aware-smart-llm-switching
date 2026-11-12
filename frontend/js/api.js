@@ -162,12 +162,14 @@ export function autoOptimizeTiers(payload = {}) {
   });
 }
 
-export function fetchOpenRouterModels(params = {}) {
+export function fetchOpenRouterModels(params = {}, signal = null) {
   const query = new URLSearchParams();
   if (params.search) query.set("search", params.search);
   if (params.limit) query.set("limit", String(params.limit));
   const qs = query.toString();
-  return requestJson(`/api/openrouter/models${qs ? `?${qs}` : ""}`);
+  const options = {};
+  if (signal) options.signal = signal;
+  return requestJson(`/api/openrouter/models${qs ? `?${qs}` : ""}`, options);
 }
 
 export function syncOpenRouterCatalog() {

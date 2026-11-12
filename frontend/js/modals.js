@@ -176,7 +176,9 @@ export function setupSettingsModal(onSaved, onHealthCheck) {
   });
 
   // OpenRouter Catalog Sync & Credits Check
-  $("btn-sync-openrouter")?.addEventListener("click", async () => {
+  const syncBtn = $("btn-sync-openrouter");
+  syncBtn?.addEventListener("click", async () => {
+    syncBtn.disabled = true;
     const badge = $("status-openrouter-sync");
     if (badge) {
       badge.className = "status-test-badge warn";
@@ -195,21 +197,29 @@ export function setupSettingsModal(onSaved, onHealthCheck) {
         badge.className = "status-test-badge err";
         badge.textContent = err.message || "Sync failed";
       }
+    } finally {
+      syncBtn.disabled = false;
     }
   });
 
-  $("btn-check-openrouter-credits")?.addEventListener("click", async () => {
+  const creditsBtn = $("btn-check-openrouter-credits");
+  creditsBtn?.addEventListener("click", async () => {
+    creditsBtn.disabled = true;
     const el = $("status-openrouter-credits");
     if (el) el.textContent = "Checking credits...";
     try {
       const res = await fetchOpenRouterCredits();
       if (el) {
-        const usage = res?.data?.total_usage != null ? `$${Number(res.data.total_usage).toFixed(2)}` : null;
-        const limit = res?.data?.limit != null ? `$${Number(res.data.limit).toFixed(2)}` : null;
-        el.textContent = limit ? `Usage: ${usage} / ${limit}` : (usage ? `Usage: ${usage}` : "Account active");
+        const rawUsage = res?.usage ?? res?.data?.total_usage ?? res?.total_usage;
+        const rawLimit = res?.limit ?? res?.data?.limit;
+        const usage = rawUsage != null ? `$${Number(rawUsage).toFixed(2)}` : null;
+        const limit = rawLimit != null ? `$${Number(rawLimit).toFixed(2)}` : null;
+        el.textContent = limit ? `Usage: ${usage ?? '$0.00'} / ${limit}` : (usage ? `Usage: ${usage}` : (res?.label ? `Account: ${res.label}` : "Account active"));
       }
     } catch (err) {
       if (el) el.textContent = err.message || "Failed to fetch credits";
+    } finally {
+      creditsBtn.disabled = false;
     }
   });
 
