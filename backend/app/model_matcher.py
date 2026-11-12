@@ -74,6 +74,10 @@ _SIZE_TIERS = (
 _ROUTER_PROVIDERS = ("openrouter", "gemini", "groq", "ollama")
 
 
+# Multi-size families where models must explicitly specify parameter sizes to match
+_MULTI_SIZE_FAMILIES = {"llama", "qwen", "gemma", "phi", "mistral", "mixtral"}
+
+
 def _extract_quant_tag(text: str) -> Tuple[Optional[str], str]:
     """Extract and strip quantization tags (e.g. q4_K_M, fp8, fp16, int4, awq)."""
     m = re.search(
@@ -246,13 +250,17 @@ def _extract_version(text: str, family: str) -> str:
     if dec_match:
         return dec_match.group(1)
 
-    # Match hyphenated/underscored decimal versions like llama-3-3, claude-3-5, gemini-2-5
-    hyphen_match = re.search(r"(?:llama|claude|gemini|qwen|gpt)[-_:]?(\d+)[-_](\d+)(?:$|[-_:\s/a-z])", t)
+    # Match hyphenated/underscored decimal versions like llama-3-3, claude-3-5, gemini-2-5 (excluding parameter counts like 8b, 70b)
+    hyphen_match = re.search(
+        r"(?:llama|claude|gemini|qwen|gpt)[-_:]?(\d+)[-_](\d+)(?![bB]\b|[bB][-_:\s/])(?:$|[-_:\s/a-z])", t
+    )
     if hyphen_match:
         return f"{hyphen_match.group(1)}.{hyphen_match.group(2)}"
 
-    # Match single digit versions (e.g. claude-3, gemma-2, gpt-4) excluding parameter counts
-    int_match = re.search(r"(?:claude|gemma|gpt|mistral|llama)[-_:]?([1-9])(?:$|[-_:\s/])", t)
+    # Match single digit versions (e.g. claude-3, gemma-2, gemini-2, qwen-2, gpt-4) excluding parameter counts
+    int_match = re.search(
+        r"(?:claude|gemma|gemini|qwen|gpt|mistral|llama)[-_:]?([1-9])(?:$|[-_:\s/])(?![bB]\b|[bB][-_:\s/])", t
+    )
     if int_match:
         return int_match.group(1)
 
@@ -431,6 +439,14 @@ def is_compatible_match(a: ModelIdentity, b: ModelIdentity) -> Tuple[bool, Optio
     if a.params_b is not None and b.params_b is not None:
         if abs(a.params_b - b.params_b) > 0.5:
             return False, f"Parameter count mismatch: {a.params_b:.1f}B != {b.params_b:.1f}B"
+    elif (a.params_b is not None) != (b.params_b is not None):
+        if a.family in _MULTI_SIZE_FAMILIES or b.family in _MULTI_SIZE_FAMILIES:
+            spec_size = a.params_b if a.params_b is not None else b.params_b
+            fam = a.family or b.family
+            return (
+                False,
+                f"Parameter count mismatch: '{fam}' model with size {spec_size:.1f}B cannot match parameterless model",
+            )
 
     # 4. Size tier mismatch
     if (a.size_tier is not None or b.size_tier is not None) and a.size_tier != b.size_tier:
@@ -461,14 +477,45 @@ def match_pair(target: Dict[str, Any], candidate: Dict[str, Any]) -> MatchResult
     candidate_id = str(candidate.get("id") or candidate.get("model_id") or candidate.get("external_id") or "").strip()
     source = candidate.get("source") or candidate.get("provider")
 
-    target_name = target.get("name")
-    candidate_name = candidate.get("name")
+    target_name = (target.get("name") or "").strip()
+    candidate_name = (candidate.get("name") or "").strip()
 
-    target_ident = parse_model_id(target_id, target_name)
-    cand_ident = parse_model_id(candidate_id, candidate_name)
+    target_slug = str(target.get("canonical_slug") or "").strip()
+    cand_slug = str(candidate.get("canonical_slug") or "").strip()
+
+    target_hf = str(target.get("hugging_face_id") or "").strip()
+    cand_hf = str(candidate.get("hugging_face_id") or "").strip()
 
     target_ext = str(target.get("external_id") or "").strip()
     cand_ext = str(candidate.get("external_id") or "").strip()
+
+    # Guard 0: Reject empty or degenerate inputs immediately
+    has_target = bool(target_id or target_name or target_slug or target_hf or target_ext)
+    has_cand = bool(candidate_id or candidate_name or cand_slug or cand_hf or cand_ext)
+    if not has_target or not has_cand:
+        return MatchResult(
+            matched=False,
+            target_id=target_id,
+            candidate_id=candidate_id or None,
+            source=source,
+            match_stage="unmatched",
+            confidence=0.0,
+            rejection_reason="Empty identifier for target or candidate",
+            provenance={
+                "matched_by": "unmatched",
+                "source": source,
+                "external_id": cand_ext or candidate_id or None,
+                "target_key": "",
+                "candidate_key": "",
+                "confidence": 0.0,
+            },
+        )
+
+    target_full_name = f"{target_name} {target_hf}".strip() or None
+    cand_full_name = f"{candidate_name} {cand_hf}".strip() or None
+
+    target_ident = parse_model_id(target_id, target_full_name)
+    cand_ident = parse_model_id(candidate_id, cand_full_name)
 
     # Stage 1: Exact ID match
     raw_t = target_id.lower()
@@ -581,6 +628,25 @@ def match_pair(target: Dict[str, Any], candidate: Dict[str, Any]) -> MatchResult
             },
         )
 
+    if not target_ident.normalized_key or not cand_ident.normalized_key:
+        return MatchResult(
+            matched=False,
+            target_id=target_id,
+            candidate_id=candidate_id or None,
+            source=source,
+            match_stage="unmatched",
+            confidence=0.0,
+            rejection_reason="Empty normalized key for target or candidate",
+            provenance={
+                "matched_by": "unmatched",
+                "source": source,
+                "external_id": cand_ext or candidate_id,
+                "target_key": target_ident.normalized_key,
+                "candidate_key": cand_ident.normalized_key,
+                "confidence": 0.0,
+            },
+        )
+
     # Stage 2: Canonical slug match
     target_slug = str(target.get("canonical_slug") or "").strip().lower()
     cand_slug = str(candidate.get("canonical_slug") or "").strip().lower()
@@ -628,6 +694,30 @@ def match_pair(target: Dict[str, Any], candidate: Dict[str, Any]) -> MatchResult
         )
 
     # Stage 3: Guarded fuzzy match (threshold >= 0.80)
+    if (
+        not target_ident.normalized_key
+        or not cand_ident.normalized_key
+        or not target_ident.tokens
+        or not cand_ident.tokens
+    ):
+        return MatchResult(
+            matched=False,
+            target_id=target_id,
+            candidate_id=candidate_id or None,
+            source=source,
+            match_stage="unmatched",
+            confidence=0.0,
+            rejection_reason="Empty normalized key or tokens for target or candidate",
+            provenance={
+                "matched_by": "unmatched",
+                "source": source,
+                "external_id": cand_ext or candidate_id,
+                "target_key": target_ident.normalized_key,
+                "candidate_key": cand_ident.normalized_key,
+                "confidence": 0.0,
+            },
+        )
+
     seq_ratio = difflib.SequenceMatcher(None, target_ident.normalized_key, cand_ident.normalized_key).ratio()
     tok_t = set(target_ident.tokens)
     tok_c = set(cand_ident.tokens)

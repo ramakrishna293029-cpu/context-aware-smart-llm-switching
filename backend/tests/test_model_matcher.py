@@ -369,3 +369,63 @@ def test_match_model_records_ranking():
     # The exact match (confidence 1.0) must be first
     assert results[0].match_stage == "exact_id"
     assert results[0].confidence == 1.0
+
+
+# ============================================================================
+# 5. Fix Round 1 Regression Tests (Review Findings 1-4)
+# ============================================================================
+
+def test_empty_degenerate_inputs_rejected():
+    """Finding 1: Empty and degenerate inputs must return matched=False."""
+    res1 = match_pair({}, {})
+    assert res1.matched is False
+    assert res1.match_stage == "unmatched"
+    assert res1.confidence == 0.0
+
+    res2 = match_pair({"id": ""}, {"id": ""})
+    assert res2.matched is False
+    assert res2.match_stage == "unmatched"
+    assert res2.confidence == 0.0
+
+    res3 = match_pair({"id": "   "}, {"id": "   "})
+    assert res3.matched is False
+    assert res3.match_stage == "unmatched"
+    assert res3.confidence == 0.0
+
+
+def test_parse_llama_hyphen_param_version():
+    """Finding 2: Hyphenated parameter count (3-8b) must not swallow params as decimal version."""
+    ident = parse_model_id("llama-3-8b-instruct")
+    assert ident.family == "llama"
+    assert ident.version == "3"
+    assert ident.params_b == 8.0
+
+    # Must match "Llama 3 8B Instruct"
+    target = {"name": "Llama 3 8B Instruct", "id": "llama-3-8b"}
+    cand = {"id": "meta-llama/llama-3-8b-instruct", "source": "openrouter"}
+    res = match_pair(target, cand)
+    assert res.matched is True
+    assert res.confidence >= 0.95
+
+
+def test_parse_gemini_single_digit_version():
+    """Finding 2 (cont): gemini-2-flash parses as version='2'."""
+    ident = parse_model_id("gemini-2-flash")
+    assert ident.family == "gemini"
+    assert ident.version == "2"
+    assert ident.size_tier == "flash"
+
+
+def test_multi_size_family_parameterless_rejection():
+    """Finding 3 & 4: Parameterless model vs sized model in multi-size family must reject."""
+    ident_a = parse_model_id("qwen/qwen-2.5-coder")
+    ident_b = parse_model_id("qwen/qwen-2.5-coder-32b")
+    compat, reason = is_compatible_match(ident_a, ident_b)
+    assert compat is False
+    assert "parameter" in reason.lower()
+
+    res = match_pair({"id": "qwen/qwen-2.5-coder"}, {"id": "qwen/qwen-2.5-coder-32b"})
+    assert res.matched is False
+    assert res.match_stage == "unmatched"
+    assert "parameter" in res.rejection_reason.lower()
+
