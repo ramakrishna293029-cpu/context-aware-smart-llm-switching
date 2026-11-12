@@ -108,6 +108,7 @@ class NormalizedBenchmarkRecord:
 # Module-level tracking and concurrency state
 _background_tasks: set[asyncio.Task] = set()
 _last_manual_sync_by_tracker: dict[int, float] = {}
+_sync_in_progress: dict[int, float] = {}
 _sync_lock = threading.Lock()
 
 
@@ -115,6 +116,7 @@ def reset_benchmarks_state() -> None:
     """Resets in-memory state and background tasks for clean test isolation."""
     with _sync_lock:
         _last_manual_sync_by_tracker.clear()
+        _sync_in_progress.clear()
         _background_tasks.clear()
 
 
@@ -430,12 +432,20 @@ async def fetch_livebench(
             record_feed_attempt(source, success=False, status="csv_not_found")
             return []
 
-        # Optional categories JSON fetch
+        # Categories JSON fetch and parse
         cat_url = f"{LIVEBENCH_DATA_BASE_URL}/categories_{active_date}.json"
+        categories_map: Dict[str, Any] = {}
         try:
-            await client.get(cat_url, headers={"User-Agent": "ContextRoute-BenchmarkSync/1.0"})
-        except Exception:
-            pass
+            cat_resp = await client.get(
+                cat_url,
+                headers={"User-Agent": "ContextRoute-BenchmarkSync/1.0"},
+            )
+            if cat_resp.status_code == 200:
+                cat_data = cat_resp.json()
+                if isinstance(cat_data, dict):
+                    categories_map = cat_data
+        except Exception as e:
+            logger.debug(f"LiveBench categories fetch omitted: {e}")
 
         now = time.time()
         reader = csv.DictReader(io.StringIO(csv_resp.text))
@@ -455,6 +465,9 @@ async def fetch_livebench(
                     metrics[col_key] = float(val)
                 except (ValueError, TypeError):
                     pass
+
+            if categories_map:
+                metrics["categories"] = categories_map
 
             norm_key = model_matcher.normalize_model_id(model_id)
             records.append(
@@ -1054,51 +1067,106 @@ async def sync_all_benchmarks(
     force_refresh: bool = False,
     client: Optional[httpx.AsyncClient] = None,
 ) -> Dict[str, Any]:
-    """Runs all benchmark source fetchers with fault isolation via asyncio.gather(return_exceptions=True).
+    """Runs benchmark source fetchers with fault isolation via asyncio.gather(return_exceptions=True).
 
+    When force_refresh=False, sources whose last_success_at is within FEED_FRESH_TTL_SECONDS are skipped as 'fresh'.
+    Shares a single httpx.AsyncClient across all active fetchers when client is not passed.
     A failure in any individual source does NOT abort or corrupt other sources.
     """
-    fetchers = [
-        ("artificial_analysis", fetch_artificial_analysis(client=client)),
-        ("livebench", fetch_livebench(client=client)),
-        ("swe_bench", fetch_swe_bench(client=client)),
-        ("aider", fetch_aider(client=client)),
-        ("evalplus", fetch_evalplus(client=client)),
-        ("lmarena", fetch_lmarena(client=client)),
-        ("eq_bench", fetch_eq_bench(client=client)),
-        ("litellm", fetch_litellm(client=client)),
-    ]
+    tracker = _get_active_tracker()
+    now_wall = time.time()
 
-    source_names = [f[0] for f in fetchers]
-    tasks = [f[1] for f in fetchers]
+    # Pre-count existing records by source in DB for cached status reporting
+    counts_by_source: Dict[str, int] = {}
+    try:
+        with tracker._lock, tracker._connect() as conn:
+            cursor = conn.execute(
+                "SELECT source, COUNT(*) FROM external_benchmarks GROUP BY source"
+            )
+            for src, count in cursor.fetchall():
+                counts_by_source[src] = count
+    except Exception as e:
+        logger.warning(f"Error querying benchmark counts before sync: {e}")
 
-    results = await asyncio.gather(*tasks, return_exceptions=True)
-
+    sources_to_fetch: List[str] = []
     sources_summary: Dict[str, Any] = {}
+
+    for src in ALL_SOURCES:
+        if not force_refresh:
+            feed_info = get_feed_status(src)
+            last_success = feed_info.get("last_success_at")
+            if (
+                last_success is not None
+                and (now_wall - last_success) < FEED_FRESH_TTL_SECONDS
+            ):
+                # Fresh cache! Skip fetching
+                sources_summary[src] = {
+                    "status": "fresh",
+                    "count": counts_by_source.get(src, 0),
+                    "cached": True,
+                }
+                continue
+        sources_to_fetch.append(src)
+
     total_upserted = 0
+    if not sources_to_fetch:
+        return {
+            "status": "ok",
+            "timestamp": now_wall,
+            "sources": sources_summary,
+            "total_upserted": total_upserted,
+        }
 
-    for name, res in zip(source_names, results):
-        if isinstance(res, Exception):
-            logger.error(f"Benchmark source '{name}' failed during sync: {res}")
-            sources_summary[name] = {"status": "error", "error": str(res), "count": 0}
-        elif isinstance(res, list):
-            count = len(res)
-            if count > 0:
-                upsert_benchmark_records(res)
-                total_upserted += count
-                source_status = "ok"
+    # Open single shared httpx.AsyncClient for all fetchers if client was not passed
+    should_close_client = False
+    shared_client = client
+    if shared_client is None:
+        shared_client = httpx.AsyncClient(timeout=15.0)
+        should_close_client = True
+
+    try:
+        # Build coroutines only for sources that need fetching, passing shared_client
+        task_factories = {
+            "artificial_analysis": lambda: fetch_artificial_analysis(client=shared_client),
+            "livebench": lambda: fetch_livebench(client=shared_client),
+            "swe_bench": lambda: fetch_swe_bench(client=shared_client),
+            "aider": lambda: fetch_aider(client=shared_client),
+            "evalplus": lambda: fetch_evalplus(client=shared_client),
+            "lmarena": lambda: fetch_lmarena(client=shared_client),
+            "eq_bench": lambda: fetch_eq_bench(client=shared_client),
+            "litellm": lambda: fetch_litellm(client=shared_client),
+        }
+
+        active_names = [s for s in sources_to_fetch if s in task_factories]
+        active_coros = [task_factories[s]() for s in active_names]
+
+        results = await asyncio.gather(*active_coros, return_exceptions=True)
+
+        for name, res in zip(active_names, results):
+            if isinstance(res, Exception):
+                logger.error(f"Benchmark source '{name}' failed during sync: {res}")
+                sources_summary[name] = {"status": "error", "error": str(res), "count": 0}
+            elif isinstance(res, list):
+                count = len(res)
+                if count > 0:
+                    upsert_benchmark_records(res)
+                    total_upserted += count
+                    source_status = "ok"
+                else:
+                    feed_status = get_feed_status(name).get("last_status")
+                    source_status = (
+                        feed_status if feed_status and feed_status != "never_run" else "ok"
+                    )
+
+                sources_summary[name] = {
+                    "status": source_status,
+                    "count": count,
+                }
             else:
-                feed_status = get_feed_status(name).get("last_status")
-                source_status = (
-                    feed_status if feed_status and feed_status != "never_run" else "ok"
-                )
-
-            sources_summary[name] = {
-                "status": source_status,
-                "count": count,
-            }
-        else:
-            sources_summary[name] = {"status": "unknown", "count": 0}
+                sources_summary[name] = {"status": "unknown", "count": 0}
+    finally:
+        if should_close_client and shared_client is not None:
+            await shared_client.aclose()
 
     return {
         "status": "ok",
@@ -1111,24 +1179,41 @@ async def sync_all_benchmarks(
 async def sync_all_benchmarks_manual(
     client: Optional[httpx.AsyncClient] = None,
 ) -> Dict[str, Any]:
-    """Manually triggers benchmark sync, strictly enforcing the 60s cooldown per active tracker."""
+    """Manually triggers benchmark sync, strictly enforcing the 60s cooldown per active tracker.
+
+    Guards against TOCTOU race conditions via _sync_in_progress tracking.
+    """
     tracker = _get_active_tracker()
     tracker_id = id(tracker)
-    now = time.time()
+    now_mono = time.monotonic()
 
     with _sync_lock:
-        last_sync = _last_manual_sync_by_tracker.get(tracker_id, 0.0)
-        elapsed = now - last_sync
-        if elapsed < MANUAL_SYNC_COOLDOWN_SECONDS:
-            remaining = MANUAL_SYNC_COOLDOWN_SECONDS - elapsed
-            raise SyncCooldownError(retry_after_s=remaining)
+        if tracker_id in _sync_in_progress:
+            in_progress_start = _sync_in_progress[tracker_id]
+            elapsed = now_mono - in_progress_start
+            remaining = max(1.0, MANUAL_SYNC_COOLDOWN_SECONDS - elapsed)
+            raise SyncCooldownError(
+                retry_after_s=remaining,
+                message=f"Manual benchmark sync already in progress. Retry in {remaining:.1f}s",
+            )
 
-    res = await sync_all_benchmarks(force_refresh=True, client=client)
+        last_sync = _last_manual_sync_by_tracker.get(tracker_id)
+        if last_sync is not None:
+            elapsed = now_mono - last_sync
+            if elapsed < MANUAL_SYNC_COOLDOWN_SECONDS:
+                remaining = MANUAL_SYNC_COOLDOWN_SECONDS - elapsed
+                raise SyncCooldownError(retry_after_s=remaining)
 
-    with _sync_lock:
-        _last_manual_sync_by_tracker[tracker_id] = time.time()
+        _sync_in_progress[tracker_id] = now_mono
 
-    return res
+    try:
+        res = await sync_all_benchmarks(force_refresh=True, client=client)
+        with _sync_lock:
+            _last_manual_sync_by_tracker[tracker_id] = time.monotonic()
+        return res
+    finally:
+        with _sync_lock:
+            _sync_in_progress.pop(tracker_id, None)
 
 
 def get_sources_summary() -> List[Dict[str, Any]]:

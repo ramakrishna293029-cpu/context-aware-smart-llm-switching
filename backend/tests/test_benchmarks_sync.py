@@ -61,7 +61,9 @@ from app.benchmarks_sync import (
     check_feed_quota,
     fetch_aider,
     fetch_artificial_analysis,
+    fetch_eq_bench,
     fetch_evalplus,
+    fetch_litellm,
     fetch_livebench,
     fetch_lmarena,
     fetch_swe_bench,
@@ -259,11 +261,13 @@ async def test_livebench_constants_and_csv_parsing():
     assert r_gpt.metrics.get("coding") == 74.5
     assert r_gpt.metrics.get("average") == 68.2
     assert r_gpt.metrics.get("reasoning") == 55.4
+    assert r_gpt.metrics.get("categories") == categories_json
 
     r_claude = next(r for r in records if "claude" in r.external_id)
     assert r_claude.source == "livebench"
     assert r_claude.normalized_key == "claude-3.5-sonnet"
     assert r_claude.metrics.get("coding") == 79.2
+    assert r_claude.metrics.get("categories") == categories_json
 
     # Verify api.github.com was NEVER targeted
     for call in mock_client.get.call_args_list:
@@ -605,3 +609,135 @@ async def test_cancel_benchmark_tasks_graceful():
     await cancel_benchmark_tasks()
     assert task.cancelled() or task.done()
     assert len(benchmarks_sync._background_tasks) == 0
+
+
+# ---------------------------------------------------------------------------
+# 11. Additional Fallback Feeds & Concurrency Hardening (Fix Round 1)
+# ---------------------------------------------------------------------------
+@pytest.mark.asyncio
+async def test_eq_bench_parsing():
+    """EQ-bench parses emotional intelligence metrics and normalizes keys."""
+    mock_payload = [
+        {"model": "openai/gpt-4o", "eq_score": 78.4, "empathy": 82.1},
+        {"model": "anthropic/claude-3-5-sonnet", "eq_score": 83.2, "empathy": 85.0},
+    ]
+
+    mock_resp = MagicMock(spec=httpx.Response)
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = mock_payload
+
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.get.return_value = mock_resp
+
+    records = await fetch_eq_bench(client=mock_client)
+
+    assert len(records) == 2
+    r_gpt = next(r for r in records if "gpt-4o" in r.external_id)
+    assert r_gpt.source == "eq_bench"
+    assert r_gpt.normalized_key == "gpt-4o"
+    assert r_gpt.metrics.get("eq_score") == 78.4
+    assert r_gpt.metrics.get("empathy") == 82.1
+
+
+@pytest.mark.asyncio
+async def test_litellm_parsing():
+    """LiteLLM parses model pricing and context specs, skipping sample_spec."""
+    mock_payload = {
+        "sample_spec": {},
+        "gpt-4o": {
+            "max_tokens": 4096,
+            "max_input_tokens": 128000,
+            "input_cost_per_token": 0.000005,
+            "output_cost_per_token": 0.000015,
+        },
+    }
+
+    mock_resp = MagicMock(spec=httpx.Response)
+    mock_resp.status_code = 200
+    mock_resp.json.return_value = mock_payload
+
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    mock_client.get.return_value = mock_resp
+
+    records = await fetch_litellm(client=mock_client)
+
+    assert len(records) == 1
+    r = records[0]
+    assert r.source == "litellm"
+    assert r.external_id == "gpt-4o"
+    assert r.normalized_key == "gpt-4o"
+    assert r.metrics.get("max_tokens") == 4096.0
+    assert r.metrics.get("input_cost_per_token") == 0.000005
+
+
+@pytest.mark.asyncio
+async def test_sync_all_benchmarks_fresh_ttl_skips(monkeypatch):
+    """When force_refresh=False, sources within FEED_FRESH_TTL_SECONDS are skipped as 'fresh'."""
+    # Seed artificial_analysis and aider as freshly fetched 1 hour ago (within 6h TTL)
+    tracker = tracker_mod.tracker
+    now = time.time()
+    with tracker._lock, tracker._connect() as conn:
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO external_feed_quota
+            (source, window_start, request_count, last_attempt_at, last_success_at, last_status)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            ("aider", now, 1, now - 3600.0, now - 3600.0, "ok"),
+        )
+        conn.execute(
+            """
+            INSERT OR REPLACE INTO external_benchmarks
+            (source, external_id, normalized_key, payload_json, benchmark_date, fetched_at)
+            VALUES (?, ?, ?, ?, ?, ?)
+            """,
+            ("aider", "cached-model", "cached-model", json.dumps({"pass_rate_2": 80.0}), "2024-11-01", now - 3600.0),
+        )
+
+    mock_client = AsyncMock(spec=httpx.AsyncClient)
+    # Mock individual fetchers to ensure aider is NOT called
+    aider_mock = AsyncMock(return_value=[])
+    monkeypatch.setattr(benchmarks_sync, "fetch_aider", aider_mock)
+    monkeypatch.setattr(benchmarks_sync, "fetch_artificial_analysis", AsyncMock(return_value=[]))
+    monkeypatch.setattr(benchmarks_sync, "fetch_livebench", AsyncMock(return_value=[]))
+    monkeypatch.setattr(benchmarks_sync, "fetch_swe_bench", AsyncMock(return_value=[]))
+    monkeypatch.setattr(benchmarks_sync, "fetch_evalplus", AsyncMock(return_value=[]))
+    monkeypatch.setattr(benchmarks_sync, "fetch_lmarena", AsyncMock(return_value=[]))
+    monkeypatch.setattr(benchmarks_sync, "fetch_eq_bench", AsyncMock(return_value=[]))
+    monkeypatch.setattr(benchmarks_sync, "fetch_litellm", AsyncMock(return_value=[]))
+
+    summary = await sync_all_benchmarks(force_refresh=False, client=mock_client)
+
+    # Aider should be reported as fresh and cached
+    assert summary["sources"]["aider"]["status"] == "fresh"
+    assert summary["sources"]["aider"]["cached"] is True
+    assert summary["sources"]["aider"]["count"] == 1
+    # fetch_aider must NOT have been called
+    assert aider_mock.call_count == 0
+
+
+@pytest.mark.asyncio
+async def test_manual_sync_concurrent_cooldown_toctou(monkeypatch):
+    """Concurrent manual sync requests avoid TOCTOU: only one enters, the other gets SyncCooldownError."""
+    # Simulate a sync that takes a small amount of time
+    async def slow_sync(*args, **kwargs):
+        await asyncio.sleep(0.05)
+        return {"status": "ok", "total_upserted": 1}
+
+    monkeypatch.setattr(benchmarks_sync, "sync_all_benchmarks", slow_sync)
+
+    # Launch two concurrent manual syncs in parallel
+    results = await asyncio.gather(
+        sync_all_benchmarks_manual(),
+        sync_all_benchmarks_manual(),
+        return_exceptions=True,
+    )
+
+    # Exactly one must succeed and one must be a SyncCooldownError
+    successes = [r for r in results if isinstance(r, dict) and r.get("status") == "ok"]
+    cooldown_errors = [r for r in results if isinstance(r, SyncCooldownError)]
+
+    assert len(successes) == 1
+    assert len(cooldown_errors) == 1
+    assert 1.0 <= cooldown_errors[0].retry_after_s <= 60.0
+
