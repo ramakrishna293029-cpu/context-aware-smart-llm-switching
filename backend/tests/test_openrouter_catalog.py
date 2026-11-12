@@ -733,3 +733,58 @@ async def test_manual_sync_failure_does_not_trigger_cooldown():
         with pytest.raises(SyncCooldownError) as exc_info:
             await sync_catalog_manual(client=http_client)
         assert exc_info.value.retry_after_s > 50.0
+
+
+def test_monotonic_low_uptime_no_false_positive_cooldown(monkeypatch):
+    """Verify fresh VM/container with time.monotonic() < 60s does NOT trigger false cooldown on first sync."""
+    # Simulate system uptime = 5.0 seconds
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+
+    mock_model = {
+        "id": "test/fresh-boot-model",
+        "name": "Fresh Boot Model",
+        "pricing": {"prompt": "0.000001", "completion": "0.000001"},
+    }
+    mock_transport = httpx.MockTransport(
+        lambda req: httpx.Response(200, json={"data": [mock_model]})
+    )
+    async def run_test():
+        async with httpx.AsyncClient(transport=mock_transport) as http_client:
+            res = await sync_catalog_manual(client=http_client)
+            assert res["count"] == 1
+            assert res["source"] == "live"
+
+    asyncio.run(run_test())
+
+
+@pytest.mark.asyncio
+async def test_swr_concurrent_calls_single_background_refresh():
+    """Verify concurrent get_catalog() during SWR window spawns exactly 1 background refresh task."""
+    now = time.time()
+    mock_models = [
+        normalize_openrouter_model({
+            "id": "test/swr-single-bg",
+            "name": "SWR Single BG Model",
+            "pricing": {"prompt": "0.000001", "completion": "0.000002"},
+        })
+    ]
+    # Age = 10 hours (in SWR window: 6h <= 10h < 72h)
+    upsert_catalog_models(mock_models, fetched_at=now - 36000)
+
+    with patch("app.openrouter_catalog._coalesced_fetch", new_callable=AsyncMock) as mock_fetch:
+        mock_fetch.return_value = mock_models
+
+        # Run 10 concurrent get_catalog calls
+        results = await asyncio.gather(*[get_catalog() for _ in range(10)])
+
+        for r in results:
+            assert r["source"] == "cache"
+            assert r["stale"] is True
+            assert r["refreshing"] is True
+
+        # Let the background task complete
+        await asyncio.sleep(0.05)
+
+        # Crucial check: only 1 background fetch/upsert was triggered, NOT 10!
+        assert mock_fetch.await_count == 1
+

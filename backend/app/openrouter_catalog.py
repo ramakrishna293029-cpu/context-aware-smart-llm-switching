@@ -52,6 +52,9 @@ class SyncCooldownError(Exception):
 
 # Module-level concurrency, tracking, and cache state
 _background_tasks: set[asyncio.Task] = set()
+_background_refresh_tasks: weakref.WeakKeyDictionary[
+    asyncio.AbstractEventLoop, dict[bool, asyncio.Task]
+] = weakref.WeakKeyDictionary()
 _cache_lock = threading.Lock()
 _inflight_locks: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Lock] = (
     weakref.WeakKeyDictionary()
@@ -60,7 +63,7 @@ _inflight_tasks: weakref.WeakKeyDictionary[
     asyncio.AbstractEventLoop, dict[bool, asyncio.Task]
 ] = weakref.WeakKeyDictionary()
 
-_last_manual_sync_time: float = 0.0
+_last_manual_sync_time: Optional[float] = None
 _last_manual_sync_by_tracker: dict[int, float] = {}
 
 _catalog_map_cache: Optional[Dict[str, dict]] = None
@@ -93,9 +96,10 @@ def reset_catalog_state() -> None:
     with _cache_lock:
         _catalog_map_cache = None
         _cached_tracker_id = None
-    _last_manual_sync_time = 0.0
+    _last_manual_sync_time = None
     _last_manual_sync_by_tracker.clear()
     _background_tasks.clear()
+    _background_refresh_tasks.clear()
     _inflight_locks.clear()
     _inflight_tasks.clear()
 
@@ -122,15 +126,46 @@ def _get_active_tracker() -> Any:
 
 
 async def cancel_background_tasks() -> None:
-    """Gracefully cancels all active background catalog tasks on FastAPI shutdown."""
-    if not _background_tasks:
-        return
-    tasks = list(_background_tasks)
-    for task in tasks:
-        task.cancel()
-    await asyncio.gather(*tasks, return_exceptions=True)
+    """Gracefully cancels all active background catalog and inflight tasks on FastAPI shutdown."""
+    tasks_to_cancel: list[asyncio.Task] = []
+
+    # 1. Collect background tasks
+    for task in list(_background_tasks):
+        if not task.done():
+            tasks_to_cancel.append(task)
     _background_tasks.clear()
-    logger.info("All OpenRouter catalog background tasks cancelled cleanly.")
+
+    # 2. Collect inflight fetch tasks across all loops
+    for loop, tasks_map in list(_inflight_tasks.items()):
+        for task in list(tasks_map.values()):
+            if not task.done():
+                tasks_to_cancel.append(task)
+        tasks_map.clear()
+    _inflight_tasks.clear()
+
+    # 3. Clear background refresh tracking map
+    for loop, tasks_map in list(_background_refresh_tasks.items()):
+        for task in list(tasks_map.values()):
+            if not task.done() and task not in tasks_to_cancel:
+                tasks_to_cancel.append(task)
+        tasks_map.clear()
+    _background_refresh_tasks.clear()
+
+    if not tasks_to_cancel:
+        return
+
+    for task in tasks_to_cancel:
+        task.cancel()
+
+    try:
+        current_loop = asyncio.get_running_loop()
+    except RuntimeError:
+        current_loop = None
+
+    loop_tasks = [t for t in tasks_to_cancel if current_loop is None or t.get_loop() is current_loop]
+    if loop_tasks:
+        await asyncio.gather(*loop_tasks, return_exceptions=True)
+    logger.info(f"All {len(tasks_to_cancel)} OpenRouter catalog background/inflight tasks cancelled cleanly.")
 
 
 def _make_http_client() -> httpx.AsyncClient:
@@ -545,10 +580,27 @@ async def get_catalog(
                 "warning": None,
             }
         elif age < STALE_TTL_SECONDS:
-            # Stale-while-revalidate: spawn background refresh
-            task = asyncio.create_task(_background_refresh(api_key))
-            _background_tasks.add(task)
-            task.add_done_callback(_background_tasks.discard)
+            # Stale-while-revalidate: spawn single background refresh per loop & auth scope
+            loop = asyncio.get_running_loop()
+            key_mode = bool(api_key)
+            tasks_map = _background_refresh_tasks.get(loop)
+            if tasks_map is None:
+                tasks_map = {}
+                _background_refresh_tasks[loop] = tasks_map
+
+            existing_task = tasks_map.get(key_mode)
+            if existing_task is None or existing_task.done():
+                task = loop.create_task(_background_refresh(api_key))
+                _background_tasks.add(task)
+                tasks_map[key_mode] = task
+
+                def _cleanup(t):
+                    _background_tasks.discard(t)
+                    if tasks_map.get(key_mode) is t:
+                        tasks_map.pop(key_mode, None)
+
+                task.add_done_callback(_cleanup)
+
             return {
                 "models": db_models,
                 "count": len(db_models),
@@ -618,11 +670,14 @@ async def sync_catalog_manual(
     tracker_id = id(tracker)
 
     now_mono = time.monotonic()
-    last_sync = _last_manual_sync_by_tracker.get(tracker_id, _last_manual_sync_time)
-    elapsed = now_mono - last_sync
-    if elapsed < MANUAL_SYNC_COOLDOWN_SECONDS:
-        remaining = MANUAL_SYNC_COOLDOWN_SECONDS - elapsed
-        raise SyncCooldownError(retry_after_s=remaining)
+    last_sync = _last_manual_sync_by_tracker.get(tracker_id)
+    if last_sync is None:
+        last_sync = _last_manual_sync_time
+    if last_sync is not None:
+        elapsed = now_mono - last_sync
+        if elapsed < MANUAL_SYNC_COOLDOWN_SECONDS:
+            remaining = MANUAL_SYNC_COOLDOWN_SECONDS - elapsed
+            raise SyncCooldownError(retry_after_s=remaining)
 
     # Fetch upstream + upsert first (transient failure must NOT lock out retry)
     now_wall = time.time()
