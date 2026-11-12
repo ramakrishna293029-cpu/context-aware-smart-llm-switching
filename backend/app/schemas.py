@@ -306,8 +306,8 @@ class ModelPublicItem(BaseModel):
 
 # --- Tier CRUD Schemas ---
 class TierCreateRequest(BaseModel):
-    provider: str
-    endpoint_model: str
+    provider: str = "gemini"
+    endpoint_model: str = "gemini-3.5-flash-lite"
     display_label: Optional[str] = None
     specialty_focus: str = "auto"
     fallback_model: Optional[str] = None

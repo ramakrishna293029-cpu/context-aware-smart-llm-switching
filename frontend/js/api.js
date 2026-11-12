@@ -118,9 +118,14 @@ export function getTiers() {
 }
 
 export function addTier(data = {}) {
+  const payload = {
+    provider: data.provider || "gemini",
+    endpoint_model: data.endpoint_model || "gemini-3.5-flash-lite",
+    ...data,
+  };
   return requestJson("/api/tiers", {
     method: "POST",
-    body: JSON.stringify(data),
+    body: JSON.stringify(payload),
   });
 }
 

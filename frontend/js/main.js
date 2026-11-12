@@ -501,10 +501,16 @@ export async function initApp() {
   setupBenchmarkView();
 
   // Cross-view deep links
-  onAppEvent("navigate:registry", ({ tier, model } = {}) => {
+  onAppEvent("navigate:registry", ({ tier, model, action } = {}) => {
     AppStore.focusedTier = tier || null;
     AppStore.focusedModelId = model || null;
     switchView("registry");
+    if (action === "add_tier") {
+      setTimeout(() => {
+        const addBtn = document.querySelector(".add-tier-card");
+        if (addBtn) addBtn.click();
+      }, 120);
+    }
   });
 
   onAppEvent("composer:prefill", ({ prompt, newChat, newSession, strategy } = {}) => {
