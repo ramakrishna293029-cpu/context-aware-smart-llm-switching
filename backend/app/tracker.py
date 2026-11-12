@@ -1,6 +1,7 @@
 """Performance Tracker: SQLite persistence for requests, telemetry, and metrics."""
 
 from collections import OrderedDict
+from datetime import datetime, timezone
 import json
 from pathlib import Path
 import queue
@@ -11,6 +12,8 @@ from typing import Dict, List, Optional
 
 from .config import settings
 from .schemas import HistoryRow
+
+MAX_TIERS = 24
 
 _SCHEMA = """
 CREATE TABLE IF NOT EXISTS requests (
@@ -55,7 +58,9 @@ CREATE TABLE IF NOT EXISTS requests (
     required_capability TEXT,
     strategy TEXT,
     feedback INTEGER,
-    candidates_json TEXT
+    candidates_json TEXT,
+    selected_model_id TEXT,
+    arm_epoch INTEGER DEFAULT 1
 );
 CREATE INDEX IF NOT EXISTS idx_requests_time ON requests(timestamp);
 CREATE INDEX IF NOT EXISTS idx_requests_model ON requests(selected_model);
@@ -88,6 +93,89 @@ CREATE TABLE IF NOT EXISTS model_latency_profiles (
     ewma_latency_ms REAL NOT NULL,
     sample_count INTEGER NOT NULL,
     last_updated REAL NOT NULL
+);
+
+-- Dynamic response model tier definitions
+CREATE TABLE IF NOT EXISTS tier_definitions (
+    tier_id TEXT PRIMARY KEY,
+    tier_order INTEGER NOT NULL,
+    display_label TEXT NOT NULL,
+    custom_alias TEXT,
+    provider TEXT NOT NULL,
+    endpoint_model TEXT NOT NULL,
+    fallback_model TEXT,
+    specialty_focus TEXT NOT NULL DEFAULT 'auto',
+    arm_epoch INTEGER NOT NULL DEFAULT 1,
+    is_enabled INTEGER NOT NULL DEFAULT 1,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_tier_definitions_order ON tier_definitions(tier_order);
+
+-- Conversation sticky session pins
+CREATE TABLE IF NOT EXISTS conversation_pins (
+    conversation_id TEXT PRIMARY KEY,
+    tier_id TEXT NOT NULL,
+    model_key TEXT NOT NULL,
+    arm_epoch INTEGER NOT NULL DEFAULT 1,
+    updated_at TEXT NOT NULL
+);
+
+-- External OpenRouter model catalog snapshot
+CREATE TABLE IF NOT EXISTS external_model_catalog (
+    model_id TEXT PRIMARY KEY,
+    canonical_slug TEXT,
+    hugging_face_id TEXT,
+    name TEXT NOT NULL,
+    context_length INTEGER,
+    max_completion_tokens INTEGER,
+    input_price_per_mtok REAL,
+    output_price_per_mtok REAL,
+    pricing_dynamic INTEGER NOT NULL DEFAULT 0,
+    is_free INTEGER NOT NULL DEFAULT 0,
+    is_meta_router INTEGER NOT NULL DEFAULT 0,
+    supports_tools INTEGER NOT NULL DEFAULT 0,
+    supports_reasoning INTEGER NOT NULL DEFAULT 0,
+    expiration_date TEXT,
+    raw_json TEXT NOT NULL,
+    fetched_at REAL NOT NULL
+);
+
+-- Ingested external benchmarks (OpenLLM, LMSYS, LiveBench, etc.)
+CREATE TABLE IF NOT EXISTS external_benchmarks (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    source TEXT NOT NULL,
+    external_id TEXT NOT NULL,
+    normalized_key TEXT NOT NULL,
+    payload_json TEXT NOT NULL,
+    benchmark_date TEXT,
+    fetched_at REAL NOT NULL,
+    UNIQUE(source, external_id)
+);
+CREATE INDEX IF NOT EXISTS idx_external_benchmarks_norm_key ON external_benchmarks(normalized_key);
+CREATE INDEX IF NOT EXISTS idx_external_benchmarks_source ON external_benchmarks(source);
+
+-- Synthesized model capabilities and Pareto status
+CREATE TABLE IF NOT EXISTS model_capabilities (
+    model_key TEXT PRIMARY KEY,
+    capabilities_json TEXT NOT NULL,
+    suggested_role TEXT NOT NULL,
+    routing_rationale TEXT NOT NULL,
+    benchmark_confidence TEXT NOT NULL,
+    benchmark_sources_json TEXT NOT NULL,
+    pareto_status TEXT NOT NULL DEFAULT 'unranked',
+    dominated_by TEXT,
+    updated_at REAL NOT NULL
+);
+
+-- External feed ingestion rate quota tracking
+CREATE TABLE IF NOT EXISTS external_feed_quota (
+    source TEXT PRIMARY KEY,
+    window_start REAL NOT NULL,
+    request_count INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at REAL,
+    last_success_at REAL,
+    last_status TEXT
 );
 """
 
@@ -176,8 +264,8 @@ class Tracker:
                     estimated_cost, baseline_cost, savings_usd, savings_percent, success,
                     error, fallback_used, fallback_reason, escalation_used, escalation_reason,
                     original_tier, escalated_tier, required_capability,
-                    strategy, candidates_json
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    strategy, candidates_json, selected_model_id, arm_epoch
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """
             rows = [item["row_tuple"] for item in batch]
             conn.executemany(insert_sql, rows)
@@ -249,97 +337,110 @@ class Tracker:
         conn = sqlite3.connect(self._db_path, check_same_thread=False, timeout=30.0)
         conn.row_factory = sqlite3.Row
         try:
-            conn.execute("PRAGMA journal_mode=WAL;")
-            conn.execute("PRAGMA synchronous=NORMAL;")
-            conn.execute("PRAGMA busy_timeout=30000;")
-            conn.execute("PRAGMA temp_store=MEMORY;")
-            conn.execute("PRAGMA cache_size=-64000;")
-            conn.execute("PRAGMA mmap_size=268435456;")
+            conn.execute("PRAGMA journal_mode = WAL;")
+            conn.execute("PRAGMA synchronous = NORMAL;")
+            conn.execute("PRAGMA busy_timeout = 5000;")
+            conn.execute("PRAGMA temp_store = MEMORY;")
+            conn.execute("PRAGMA cache_size = -64000;")
+            conn.execute("PRAGMA mmap_size = 268435456;")
         except Exception:
             pass
         return conn
 
+    def _seed_starter_tiers(self, conn: sqlite3.Connection) -> None:
+        now_iso = datetime.now(timezone.utc).isoformat()
+        starter_tiers = [
+            (
+                "tier_1", 1, "Tier 1: Minimal / Sub-second", None, "gemini",
+                getattr(settings, "gemini_tier1_model", "gemini-3.5-flash-lite"),
+                None, "auto", 1, 1, now_iso, now_iso
+            ),
+            (
+                "tier_2", 2, "Tier 2: Fast Reasoning / OSS", None, "groq",
+                getattr(settings, "groq_tier2_model", "openai/gpt-oss-20b"),
+                None, "auto", 1, 1, now_iso, now_iso
+            ),
+            (
+                "tier_3", 3, "Tier 3: Standard General / Balanced", None, "gemini",
+                getattr(settings, "gemini_tier3_model", "gemini-3.6-flash"),
+                None, "auto", 1, 1, now_iso, now_iso
+            ),
+            (
+                "tier_4", 4, "Tier 4: Coding Specialist", None, "groq",
+                getattr(settings, "groq_tier4_model", "qwen/qwen3.8-27b"),
+                None, "auto", 1, 1, now_iso, now_iso
+            ),
+            (
+                "tier_5", 5, "Tier 5: Deep Reasoning / OSS Heavy", None, "groq",
+                getattr(settings, "groq_tier5_model", "openai/gpt-oss-120b"),
+                None, "auto", 1, 1, now_iso, now_iso
+            ),
+            (
+                "tier_6", 6, "Tier 6: Flagship / Multimodal Heavy", None, "gemini",
+                getattr(settings, "gemini_tier6_model", "gemini-3.8-flash"),
+                getattr(settings, "gemini_tier6_fallback_model", "gemini-3.5-flash"),
+                "auto", 1, 1, now_iso, now_iso
+            ),
+        ]
+        conn.executemany(
+            """
+            INSERT OR IGNORE INTO tier_definitions (
+                tier_id, tier_order, display_label, custom_alias, provider,
+                endpoint_model, fallback_model, specialty_focus, arm_epoch,
+                is_enabled, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+            starter_tiers,
+        )
+
     def _init_db(self):
         with self._lock, self._connect() as conn:
-            table_check = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='requests'").fetchone()
-            if table_check:
-                existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(requests)").fetchall()}
-                required_cols = {
-                    "complexity_score": "REAL DEFAULT 0.5",
-                    "answer_mode": "TEXT DEFAULT 'switch'",
-                    "total_latency_ms": "REAL DEFAULT 0.0",
-                    "savings_usd": "REAL DEFAULT 0.0",
-                    "savings_percent": "REAL DEFAULT 0.0",
-                    "target_tier": "TEXT DEFAULT 'tier_1'",
-                    "target_provider": "TEXT DEFAULT 'gemini'",
-                    "selected_provider": "TEXT DEFAULT 'gemini'",
-                    "routing_reason": "TEXT",
-                    "fallback_reason": "TEXT",
-                    "escalation_used": "INTEGER DEFAULT 0",
-                    "escalation_reason": "TEXT",
-                    "original_tier": "TEXT",
-                    "escalated_tier": "TEXT",
-                    "required_capability": "TEXT",
-                    "analyzer_cost": "REAL DEFAULT 0.0",
-                    "analyzer_input_tokens": "INTEGER DEFAULT 0",
-                    "analyzer_output_tokens": "INTEGER DEFAULT 0",
-                    "analyzer_latency_ms": "REAL DEFAULT 0.0",
-                    "reasoning_tokens": "INTEGER DEFAULT 0",
-                    "total_tokens": "INTEGER DEFAULT 0",
-                    "candidates_json": "TEXT",
-                }
-                for col, col_def in required_cols.items():
-                    if col not in existing_cols:
-                        try:
-                            conn.execute(f"ALTER TABLE requests ADD COLUMN {col} {col_def}")
-                        except Exception:
-                            pass
-            else:
-                conn.executescript(_SCHEMA)
+            conn.executescript(_SCHEMA)
 
-            # Benchmark table check
-            bm_check = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='benchmarks'").fetchone()
-            if not bm_check:
-                conn.execute("""
-                CREATE TABLE IF NOT EXISTS benchmarks (
-                    id INTEGER PRIMARY KEY AUTOINCREMENT,
-                    timestamp REAL NOT NULL,
-                    total_queries INTEGER NOT NULL,
-                    baseline1_cost REAL NOT NULL,
-                    baseline2_cost REAL NOT NULL,
-                    smart_cost REAL NOT NULL,
-                    savings_percent REAL NOT NULL,
-                    speedup_percent REAL NOT NULL,
-                    benchmark_json TEXT NOT NULL
-                )
-                """)
+            # Ensure all additive columns exist on requests table if migrated from older versions
+            existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(requests)").fetchall()}
+            required_cols = {
+                "complexity_score": "REAL DEFAULT 0.5",
+                "answer_mode": "TEXT DEFAULT 'switch'",
+                "total_latency_ms": "REAL DEFAULT 0.0",
+                "savings_usd": "REAL DEFAULT 0.0",
+                "savings_percent": "REAL DEFAULT 0.0",
+                "target_tier": "TEXT DEFAULT 'tier_1'",
+                "target_provider": "TEXT DEFAULT 'gemini'",
+                "selected_provider": "TEXT DEFAULT 'gemini'",
+                "routing_reason": "TEXT",
+                "fallback_reason": "TEXT",
+                "escalation_used": "INTEGER DEFAULT 0",
+                "escalation_reason": "TEXT",
+                "original_tier": "TEXT",
+                "escalated_tier": "TEXT",
+                "required_capability": "TEXT",
+                "analyzer_cost": "REAL DEFAULT 0.0",
+                "analyzer_input_tokens": "INTEGER DEFAULT 0",
+                "analyzer_output_tokens": "INTEGER DEFAULT 0",
+                "analyzer_latency_ms": "REAL DEFAULT 0.0",
+                "reasoning_tokens": "INTEGER DEFAULT 0",
+                "total_tokens": "INTEGER DEFAULT 0",
+                "candidates_json": "TEXT",
+                "selected_model_id": "TEXT",
+                "arm_epoch": "INTEGER DEFAULT 1",
+            }
+            for col, col_def in required_cols.items():
+                if col not in existing_cols:
+                    try:
+                        conn.execute(f"ALTER TABLE requests ADD COLUMN {col} {col_def}")
+                    except Exception:
+                        pass
 
-            # Daily rollup table check
-            ds_check = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='daily_spend'").fetchone()
-            if not ds_check:
-                conn.execute("""
-                CREATE TABLE IF NOT EXISTS daily_spend (
-                    day TEXT PRIMARY KEY,
-                    requests INTEGER NOT NULL DEFAULT 0,
-                    spend_usd REAL NOT NULL DEFAULT 0.0
-                )
-                """)
+            # Seed starter tiers if empty
+            tier_check = conn.execute("SELECT COUNT(*) FROM tier_definitions").fetchone()
+            if tier_check and tier_check[0] == 0:
+                self._seed_starter_tiers(conn)
 
-            # Model latency profiles table
-            mlp_check = conn.execute("SELECT name FROM sqlite_master WHERE type='table' AND name='model_latency_profiles'").fetchone()
-            if not mlp_check:
-                conn.execute("""
-                CREATE TABLE IF NOT EXISTS model_latency_profiles (
-                    model_id TEXT PRIMARY KEY,
-                    ewma_latency_ms REAL NOT NULL,
-                    sample_count INTEGER NOT NULL,
-                    last_updated REAL NOT NULL
-                )
-                """)
-            else:
-                rows = conn.execute("SELECT model_id, ewma_latency_ms, sample_count FROM model_latency_profiles").fetchall()
-                for r in rows:
-                    self._ewma[r["model_id"]] = (r["ewma_latency_ms"], r["sample_count"])
+            # Populate in-memory EWMA from model_latency_profiles
+            rows = conn.execute("SELECT model_id, ewma_latency_ms, sample_count FROM model_latency_profiles").fetchall()
+            for r in rows:
+                self._ewma[r["model_id"]] = (r["ewma_latency_ms"], r["sample_count"])
             conn.commit()
 
     def clean_dummy_data(self) -> None:
@@ -400,6 +501,8 @@ class Tracker:
         reasoning_tokens: Optional[int] = 0,
         analyzer_cost_usd: Optional[float] = None,
         total_cost_usd: Optional[float] = None,
+        selected_model_id: Optional[str] = None,
+        arm_epoch: int = 1,
     ) -> int:
         eff_analyzer_cost = analyzer_cost_usd if analyzer_cost_usd is not None else analyzer_cost
         eff_estimated_cost = estimated_cost
@@ -421,15 +524,20 @@ class Tracker:
         # Update EWMA immediately in-memory under lock
         with self._lock:
             if success and selected_model and measured_ms:
-                prev = self._ewma.get(selected_model)
-                if prev and prev[1] > 0:
-                    self._ewma[selected_model] = (prev[0] + self._ewma_alpha * (measured_ms - prev[0]), prev[1] + 1)
-                else:
-                    self._ewma[selected_model] = (measured_ms, 1)
+                keys = [selected_model]
+                if selected_provider:
+                    keys.append(f"{selected_provider}:{selected_model}")
+                for k in keys:
+                    prev = self._ewma.get(k)
+                    if prev and prev[1] > 0:
+                        self._ewma[k] = (prev[0] + self._ewma_alpha * (measured_ms - prev[0]), prev[1] + 1)
+                    else:
+                        self._ewma[k] = (measured_ms, 1)
 
         now_ts = time.time()
         day_key = time.strftime("%Y-%m-%d", time.localtime(now_ts))
         spend_val = (eff_estimated_cost or 0.0) + (eff_analyzer_cost or 0.0)
+        eff_selected_model_id = selected_model_id if selected_model_id is not None else selected_model
 
         row_tuple = (
             allocated_id, now_ts, query, task_type, complexity, complexity_score,
@@ -441,7 +549,7 @@ class Tracker:
             eff_estimated_cost, baseline_cost, savings_usd, savings_percent, int(success),
             error, int(fallback_used), fallback_reason, int(escalation_used), escalation_reason,
             original_tier, escalated_tier, required_capability,
-            strategy, candidates_json,
+            strategy, candidates_json, eff_selected_model_id, arm_epoch,
         )
 
         item = {
@@ -496,6 +604,8 @@ class Tracker:
                 "strategy": strategy,
                 "candidates_json": candidates_json,
                 "feedback": None,
+                "selected_model_id": eff_selected_model_id,
+                "arm_epoch": arm_epoch,
             }
             while len(self._recent_buffer) > 200:
                 self._recent_buffer.popitem(last=False)
@@ -546,9 +656,58 @@ class Tracker:
         except Exception:
             return {}
 
+    def record_model_latency(
+        self,
+        model_key: str,
+        latency_ms: float,
+        provider: Optional[str] = None,
+        endpoint_model: Optional[str] = None,
+    ) -> None:
+        """Records an observed latency, indexing by canonical provider:model and model_key."""
+        if latency_ms <= 0:
+            return
+        keys = set()
+        if model_key:
+            keys.add(model_key)
+        if provider and endpoint_model:
+            keys.add(f"{provider}:{endpoint_model}")
+            keys.add(endpoint_model)
+        elif ":" in model_key:
+            parts = model_key.split(":", 1)
+            keys.add(parts[1])
+
+        now_ts = time.time()
+        with self._lock:
+            for k in keys:
+                prev = self._ewma.get(k)
+                if prev and prev[1] > 0:
+                    self._ewma[k] = (prev[0] + self._ewma_alpha * (latency_ms - prev[0]), prev[1] + 1)
+                else:
+                    self._ewma[k] = (latency_ms, 1)
+
+            with self._connect() as conn:
+                for k in keys:
+                    conn.execute(
+                        """
+                        INSERT INTO model_latency_profiles (model_id, ewma_latency_ms, sample_count, last_updated)
+                        VALUES (?, ?, ?, ?)
+                        ON CONFLICT(model_id) DO UPDATE SET
+                            ewma_latency_ms = excluded.ewma_latency_ms,
+                            sample_count = excluded.sample_count,
+                            last_updated = excluded.last_updated
+                        """,
+                        (k, self._ewma[k][0], self._ewma[k][1], now_ts),
+                    )
+                conn.commit()
+
+    def get_latency_map(self) -> Dict[str, float]:
+        """Returns map of EWMA latencies (ms) per model key."""
+        with self._lock:
+            return {model_id: round(v[0], 1) for model_id, v in self._ewma.items() if v[1] > 0}
+
     def get_latency_profile(self) -> Dict[str, float]:
         """EWMA of measured total latency (ms) per model, from real requests."""
-        return {model_id: round(v[0], 1) for model_id, v in self._ewma.items() if v[1] > 0}
+        return self.get_latency_map()
 
     def _invalidate_stats_cache(self) -> None:
         self._stats_cache = None

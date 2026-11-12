@@ -1,0 +1,322 @@
+"""Dynamic Tiers Store: Thread-safe persistence and configuration for LLM tiers.
+
+Manages dynamic routing tiers, manual model assignments, tier reordering,
+soft-deletion/restoration, and sticky conversation pins.
+All operations execute against the shared, active SQLite Tracker connection.
+"""
+
+from datetime import datetime, timezone
+import re
+import sys
+from typing import Any, Dict, List, Optional
+
+from . import tracker as tracker_mod
+
+MAX_TIERS = 24
+
+
+def _get_active_tracker() -> Any:
+    """Dynamically resolves the active tracker instance across packaging and test roots."""
+    # 1. Prefer in-memory test tracker in sys.modules
+    for mod_name in ("app.tracker", "backend.app.tracker"):
+        mod = sys.modules.get(mod_name)
+        if mod and hasattr(mod, "tracker") and mod.tracker is not None:
+            if getattr(mod.tracker, "_db_path", None) == ":memory:":
+                return mod.tracker
+    # 2. Check relative module tracker_mod
+    t = getattr(tracker_mod, "tracker", None)
+    if t is not None:
+        return t
+    # 3. Fallback to any module in sys.modules
+    for mod_name in ("app.tracker", "backend.app.tracker"):
+        mod = sys.modules.get(mod_name)
+        if mod and hasattr(mod, "tracker") and mod.tracker is not None:
+            return mod.tracker
+    raise RuntimeError("No active Tracker instance found")
+
+
+def _row_to_dict(row: Any) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    return dict(row)
+
+
+def list_tiers(include_disabled: bool = False) -> List[Dict[str, Any]]:
+    """Lists all configured tiers ordered by tier_order ASC, tier_id ASC."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        if include_disabled:
+            query = "SELECT * FROM tier_definitions ORDER BY tier_order ASC, tier_id ASC"
+            rows = conn.execute(query).fetchall()
+        else:
+            query = "SELECT * FROM tier_definitions WHERE is_enabled = 1 ORDER BY tier_order ASC, tier_id ASC"
+            rows = conn.execute(query).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_tier(tier_id: str) -> Optional[Dict[str, Any]]:
+    """Retrieves a single tier by tier_id, or None if not found."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        row = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (tier_id,)
+        ).fetchone()
+        return _row_to_dict(row)
+
+
+def add_tier(
+    provider: str,
+    endpoint_model: str,
+    display_label: Optional[str] = None,
+    specialty_focus: str = "auto",
+    fallback_model: Optional[str] = None,
+    custom_alias: Optional[str] = None,
+    max_tiers: int = MAX_TIERS,
+) -> Dict[str, Any]:
+    """Adds a new sequential tier (e.g. tier_7, tier_8) enforcing max_tiers safety limit."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        # Check current count of tiers
+        count_row = conn.execute("SELECT COUNT(*) FROM tier_definitions").fetchone()
+        current_count = int(count_row[0]) if count_row else 0
+        if current_count >= max_tiers:
+            raise ValueError(
+                f"Cannot add tier: maximum tier limit of {max_tiers} reached (currently {current_count})"
+            )
+
+        # Allocate next sequential tier_N ID
+        rows = conn.execute("SELECT tier_id FROM tier_definitions").fetchall()
+        max_n = 0
+        for r in rows:
+            m = re.match(r"^tier_(\d+)$", r["tier_id"])
+            if m:
+                n = int(m.group(1))
+                if n > max_n:
+                    max_n = n
+
+        next_n = max(6, max_n) + 1
+        new_tier_id = f"tier_{next_n}"
+
+        # Allocate next tier_order
+        order_row = conn.execute("SELECT COALESCE(MAX(tier_order), 0) FROM tier_definitions").fetchone()
+        next_order = (int(order_row[0]) if order_row else 0) + 1
+
+        label = display_label or f"Tier {next_n}: {endpoint_model}"
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        conn.execute(
+            """
+            INSERT INTO tier_definitions (
+                tier_id, tier_order, display_label, custom_alias, provider,
+                endpoint_model, fallback_model, specialty_focus, arm_epoch,
+                is_enabled, created_at, updated_at
+            ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1, 1, ?, ?)
+            """,
+            (
+                new_tier_id,
+                next_order,
+                label,
+                custom_alias,
+                provider,
+                endpoint_model,
+                fallback_model,
+                specialty_focus,
+                now_iso,
+                now_iso,
+            ),
+        )
+        conn.commit()
+
+        row = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (new_tier_id,)
+        ).fetchone()
+        return dict(row)
+
+
+def assign_model(
+    tier_id: str,
+    provider: str,
+    endpoint_model: str,
+    fallback_model: Optional[str] = None,
+    specialty_focus: Optional[str] = None,
+) -> Dict[str, Any]:
+    """Updates a tier's model assignment, bumping arm_epoch ONLY if (provider, endpoint_model) changed."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        existing = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (tier_id,)
+        ).fetchone()
+        if not existing:
+            raise KeyError(f"Tier '{tier_id}' not found")
+
+        curr_provider = existing["provider"]
+        curr_model = existing["endpoint_model"]
+        curr_epoch = existing["arm_epoch"]
+
+        # Increment arm_epoch only if the model identity actually changed
+        if (curr_provider, curr_model) != (provider, endpoint_model):
+            new_epoch = curr_epoch + 1
+        else:
+            new_epoch = curr_epoch
+
+        eff_fallback = fallback_model if fallback_model is not None else existing["fallback_model"]
+        eff_focus = specialty_focus if specialty_focus is not None else existing["specialty_focus"]
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        conn.execute(
+            """
+            UPDATE tier_definitions
+            SET provider = ?, endpoint_model = ?, fallback_model = ?,
+                specialty_focus = ?, arm_epoch = ?, updated_at = ?
+            WHERE tier_id = ?
+            """,
+            (
+                provider,
+                endpoint_model,
+                eff_fallback,
+                eff_focus,
+                new_epoch,
+                now_iso,
+                tier_id,
+            ),
+        )
+        conn.commit()
+
+        updated = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (tier_id,)
+        ).fetchone()
+        return dict(updated)
+
+
+def reorder_tiers(ordered_tier_ids: List[str]) -> List[Dict[str, Any]]:
+    """Updates the display and execution sequence order of all given tiers."""
+    tracker = _get_active_tracker()
+    now_iso = datetime.now(timezone.utc).isoformat()
+    with tracker._lock, tracker._connect() as conn:
+        for order, tid in enumerate(ordered_tier_ids, start=1):
+            conn.execute(
+                "UPDATE tier_definitions SET tier_order = ?, updated_at = ? WHERE tier_id = ?",
+                (order, now_iso, tid),
+            )
+        conn.commit()
+    return list_tiers(include_disabled=True)
+
+
+def delete_tier(tier_id: str) -> Dict[str, Any]:
+    """Soft-disables a tier. Rejects deletion if <= 2 enabled tiers remain."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        existing = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (tier_id,)
+        ).fetchone()
+        if not existing:
+            raise KeyError(f"Tier '{tier_id}' not found")
+
+        if existing["is_enabled"] == 1:
+            count_row = conn.execute(
+                "SELECT COUNT(*) FROM tier_definitions WHERE is_enabled = 1"
+            ).fetchone()
+            enabled_count = int(count_row[0]) if count_row else 0
+            if enabled_count <= 2:
+                raise ValueError(
+                    f"Cannot delete tier '{tier_id}': minimum of 2 enabled tiers required (currently {enabled_count})"
+                )
+
+            now_iso = datetime.now(timezone.utc).isoformat()
+            conn.execute(
+                "UPDATE tier_definitions SET is_enabled = 0, updated_at = ? WHERE tier_id = ?",
+                (now_iso, tier_id),
+            )
+            conn.commit()
+
+        updated = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (tier_id,)
+        ).fetchone()
+        return dict(updated)
+
+
+def restore_tier(tier_id: str) -> Dict[str, Any]:
+    """Restores a soft-disabled tier to is_enabled = 1 with its original ID and order."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        existing = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (tier_id,)
+        ).fetchone()
+        if not existing:
+            raise KeyError(f"Tier '{tier_id}' not found")
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        conn.execute(
+            "UPDATE tier_definitions SET is_enabled = 1, updated_at = ? WHERE tier_id = ?",
+            (now_iso, tier_id),
+        )
+        conn.commit()
+
+        updated = conn.execute(
+            "SELECT * FROM tier_definitions WHERE tier_id = ?", (tier_id,)
+        ).fetchone()
+        return dict(updated)
+
+
+def get_or_set_conversation_pin(
+    conversation_id: str,
+    tier_id: Optional[str] = None,
+    model_key: Optional[str] = None,
+    arm_epoch: Optional[int] = None,
+) -> Optional[Dict[str, Any]]:
+    """Gets or sets sticky session pin for a conversation."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        if tier_id is None:
+            row = conn.execute(
+                "SELECT * FROM conversation_pins WHERE conversation_id = ?",
+                (conversation_id,),
+            ).fetchone()
+            return _row_to_dict(row)
+
+        now_iso = datetime.now(timezone.utc).isoformat()
+        eff_model_key = model_key
+        eff_arm_epoch = arm_epoch if arm_epoch is not None else 1
+
+        if eff_model_key is None:
+            t = conn.execute(
+                "SELECT provider, endpoint_model, arm_epoch FROM tier_definitions WHERE tier_id = ?",
+                (tier_id,),
+            ).fetchone()
+            if t:
+                eff_model_key = f"{t['provider']}:{t['endpoint_model']}"
+                if arm_epoch is None:
+                    eff_arm_epoch = int(t["arm_epoch"])
+            else:
+                eff_model_key = ""
+
+        conn.execute(
+            """
+            INSERT INTO conversation_pins (conversation_id, tier_id, model_key, arm_epoch, updated_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(conversation_id) DO UPDATE SET
+                tier_id = excluded.tier_id,
+                model_key = excluded.model_key,
+                arm_epoch = excluded.arm_epoch,
+                updated_at = excluded.updated_at
+            """,
+            (conversation_id, tier_id, eff_model_key, eff_arm_epoch, now_iso),
+        )
+        conn.commit()
+
+        row = conn.execute(
+            "SELECT * FROM conversation_pins WHERE conversation_id = ?",
+            (conversation_id,),
+        ).fetchone()
+        return dict(row)
+
+
+def clear_conversation_pins_for_tier(tier_id: str) -> int:
+    """Clears all conversation sticky pins associated with the specified tier."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        cursor = conn.execute(
+            "DELETE FROM conversation_pins WHERE tier_id = ?", (tier_id,)
+        )
+        conn.commit()
+        return cursor.rowcount

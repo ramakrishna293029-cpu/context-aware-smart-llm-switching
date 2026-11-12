@@ -19,7 +19,30 @@ from typing import Any, Dict, List, Optional
 from .circuit import ProviderCircuit, circuits as default_circuits
 from .config import Settings, settings as default_settings
 from .registry import ModelSpec
-from .tracker import Tracker, tracker as default_tracker
+from . import tracker as tracker_mod
+from .tracker import Tracker
+
+
+def _resolve_tracker(tracker_override: Any = None) -> Any:
+    """Dynamically resolves the active tracker, prioritizing test isolation."""
+    if tracker_override is not None:
+        return tracker_override
+    # 1. If sys.modules has an isolated in-memory test tracker, prefer it
+    for mod_name in ("app.tracker", "backend.app.tracker"):
+        mod = sys.modules.get(mod_name)
+        if mod and hasattr(mod, "tracker") and mod.tracker is not None:
+            if getattr(mod.tracker, "_db_path", None) == ":memory:":
+                return mod.tracker
+    # 2. Check relative tracker_mod
+    t = getattr(tracker_mod, "tracker", None)
+    if t is not None:
+        return t
+    # 3. Fallback to any tracker in sys.modules
+    for mod_name in ("app.tracker", "backend.app.tracker"):
+        mod = sys.modules.get(mod_name)
+        if mod and hasattr(mod, "tracker") and mod.tracker is not None:
+            return mod.tracker
+    return None
 
 
 @dataclass
@@ -110,10 +133,20 @@ class EligibilityFilter:
     ) -> None:
         self.settings = settings or default_settings
         self.circuit_registry = circuit_registry if circuit_registry is not None else default_circuits
-        self.tracker = tracker if tracker is not None else default_tracker
+        self._explicit_tracker = tracker
         self.budget_cache_ttl_s = budget_cache_ttl_s
         self._cached_spend_status: Optional[Dict[str, Any]] = None
         self._cached_spend_time: float = 0.0
+
+    @property
+    def tracker(self) -> Any:
+        if self._explicit_tracker is not None:
+            return self._explicit_tracker
+        return _resolve_tracker()
+
+    @tracker.setter
+    def tracker(self, value: Any) -> None:
+        self._explicit_tracker = value
 
     def invalidate_budget_cache(self) -> None:
         """Invalidate spend cap cache."""
