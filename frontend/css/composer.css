@@ -1,458 +1,314 @@
-/**
- * ============================================================================
- * Enterprise Monochromatic Prompt Composer & Agent Writer Dock
- * Precision Autonomous Agent Command Center — Strict Black & Charcoal System
- * Matte Black Glass (#0B0B0E) · Specular Top Hairline · Micro Corner Brackets
- * ============================================================================
- */
-
-/* ------------------------------------------------------------
- * 1. Monolithic Anchored Floating Composer Dock
- * ------------------------------------------------------------ */
-.composer-container {
-  position: absolute;
-  bottom: 20px;
-  left: 0;
-  right: 0;
-  z-index: 30;
-  width: 100%;
-  padding: 0 20px;
-  pointer-events: none; /* Let empty background clicks pass through */
-  box-sizing: border-box;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 8px;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-}
-
-/* Quick Action Suggestion Chips Strip */
-.composer-quick-chips {
-  pointer-events: auto;
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  overflow-x: auto;
-  max-width: var(--composer-max-width, 768px);
-  width: 100%;
-  padding: 2px 2px 6px;
-  scrollbar-width: none;
-  box-sizing: border-box;
-}
-
-.composer-quick-chips::-webkit-scrollbar {
-  display: none;
-}
-
-/* Quick-Topic Pills in Uniform Matte Black with Charcoal Borders */
-.composer-chip {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  height: 28px;
-  padding: 0 12px;
-  border-radius: var(--radius-xs, 2px);
-  background: #09090B !important;
-  border: 1px solid #27272A !important;
-  color: #A1A1AA !important;
-  font-size: 11.5px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  flex-shrink: 0;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.4);
-  transition: all 0.2s ease;
-}
-
-.composer-chip:hover {
-  background: #141418 !important;
-  border-color: rgba(255, 255, 255, 0.3) !important;
-  color: #FFFFFF !important;
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.6);
-}
-
-.composer-chip:active {
-  transform: scale(0.98);
-}
-
-[data-theme="light"] .composer-chip {
-  background: #09090B !important;
-  border-color: #27272A !important;
-  color: #A1A1AA !important;
-}
-
-/* Monochromatic Silver-Gray Icons in Pills */
-.chip-icon {
-  font-size: 12px;
-  line-height: 1;
-  filter: grayscale(100%) brightness(1.2);
-  opacity: 0.85;
-}
-
-.composer-chip:hover .chip-icon {
-  opacity: 1;
-  filter: grayscale(100%) brightness(1.5);
-}
-
-.chip-text {
-  letter-spacing: -0.01em;
-}
-
-/* Elite AI Agent Console Input Dock */
-.composer-card {
-  pointer-events: auto;
-  width: 100%;
-  max-width: var(--composer-max-width, 768px);
-  background: #0B0B0E !important;
-  backdrop-filter: var(--backdrop-glass, blur(16px));
-  -webkit-backdrop-filter: var(--backdrop-glass, blur(16px));
-  border: 1px solid rgba(255, 255, 255, 0.08) !important;
-  border-radius: var(--radius-xs, 2px) !important;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.90), 0 0 0 1px rgba(255, 255, 255, 0.04) !important;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  box-sizing: border-box;
-  transition: border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-/* Subtle Silver-White Top-Edge Specular Hairline */
-.composer-card::after {
-  content: "";
-  position: absolute;
-  top: 0;
-  left: 0;
-  right: 0;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.22), transparent);
-  pointer-events: none;
-  z-index: 3;
-}
-
-/* Micro HUD Corner Brackets on Composer Card */
-.composer-card::before {
-  content: "";
-  position: absolute;
-  inset: -1px;
-  pointer-events: none;
-  background:
-    linear-gradient(to right, #71717A 8px, transparent 8px) top left,
-    linear-gradient(to bottom, #71717A 8px, transparent 8px) top left,
-    linear-gradient(to left, #71717A 8px, transparent 8px) top right,
-    linear-gradient(to bottom, #71717A 8px, transparent 8px) top right,
-    linear-gradient(to right, #71717A 8px, transparent 8px) bottom left,
-    linear-gradient(to top, #71717A 8px, transparent 8px) bottom left,
-    linear-gradient(to left, #71717A 8px, transparent 8px) bottom right,
-    linear-gradient(to top, #71717A 8px, transparent 8px) bottom right;
-  background-size: 8px 1px, 1px 8px, 8px 1px, 1px 8px, 8px 1px, 1px 8px, 8px 1px, 1px 8px;
-  background-repeat: no-repeat;
-  transition: all 0.2s ease;
-  z-index: 2;
-}
-
-.composer-card:focus-within {
-  border-color: rgba(255, 255, 255, 0.35) !important;
-  box-shadow: 0 16px 48px rgba(0, 0, 0, 0.95), 0 0 0 1px rgba(255, 255, 255, 0.2) !important;
-}
-
-.composer-card:focus-within::before {
-  background:
-    linear-gradient(to right, #FFFFFF 10px, transparent 10px) top left,
-    linear-gradient(to bottom, #FFFFFF 10px, transparent 10px) top left,
-    linear-gradient(to left, #FFFFFF 10px, transparent 10px) top right,
-    linear-gradient(to bottom, #FFFFFF 10px, transparent 10px) top right,
-    linear-gradient(to right, #FFFFFF 10px, transparent 10px) bottom left,
-    linear-gradient(to top, #FFFFFF 10px, transparent 10px) bottom left,
-    linear-gradient(to left, #FFFFFF 10px, transparent 10px) bottom right,
-    linear-gradient(to top, #FFFFFF 10px, transparent 10px) bottom right;
-  background-size: 10px 1px, 1px 10px, 10px 1px, 1px 10px, 10px 1px, 1px 10px, 10px 1px, 1px 10px;
-  background-repeat: no-repeat;
-}
-
-[data-theme="light"] .composer-card {
-  background: #0B0B0E !important;
-  border-color: rgba(255, 255, 255, 0.12) !important;
-}
-
-/* ------------------------------------------------------------
- * 2. Textarea Input Row
- * ------------------------------------------------------------ */
-.composer-input-row {
-  padding: 12px 16px 4px;
-  width: 100%;
-  box-sizing: border-box;
-}
-
-.query-input {
-  width: 100%;
-  min-height: 38px;
-  max-height: 180px;
-  font-family: var(--font-sans);
-  font-size: 14.5px;
-  line-height: 1.5;
-  color: #FFFFFF;
-  background: transparent;
-  border: none;
-  outline: none;
-  resize: none;
-  padding: 0;
-  margin: 0;
-  box-sizing: border-box;
-  overflow-y: auto;
-}
-
-.query-input::placeholder {
-  color: #71717A;
-}
-
-.query-input::-webkit-scrollbar {
-  width: 3px;
-}
-
-.query-input::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-.query-input::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  border-radius: 1px;
-}
-
-/* ------------------------------------------------------------
- * 3. Bottom Action Toolbar
- * ------------------------------------------------------------ */
-.composer-action-toolbar {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 6px 12px 10px;
-  gap: 12px;
-  box-sizing: border-box;
-}
-
-.composer-toolbar-left {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  min-width: 0;
-}
-
-/* Strategy Selector Dropdown */
-.strategy-selector-wrapper,
-.strategy-dropdown-wrap,
-.select-styled-wrap {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-
-.strategy-select {
-  height: 28px;
-  padding: 0 24px 0 10px;
-  border-radius: var(--radius-xs, 2px);
-  background: #0A0A0C !important;
-  border: 1px solid #27272A !important;
-  color: #A1A1AA !important;
-  font-size: 12px;
-  font-weight: 500;
-  cursor: pointer;
-  appearance: none;
-  -webkit-appearance: none;
-  transition: all 0.2s ease;
-}
-
-.strategy-select:hover {
-  color: #FFFFFF !important;
-  border-color: rgba(255, 255, 255, 0.25) !important;
-}
-
-.strategy-select:focus {
-  border-color: rgba(255, 255, 255, 0.4) !important;
-}
-
-[data-theme="light"] .strategy-select {
-  background: #0A0A0C !important;
-  border-color: #27272A !important;
-  color: #A1A1AA !important;
-}
-
-.strategy-dropdown-arrow {
-  position: absolute;
-  right: 8px;
-  pointer-events: none;
-  font-size: 8px;
-  color: #71717A;
-}
-
-/* Memory Window Counter Pill */
-.context-pill {
-  height: 28px;
-  padding: 0 8px 0 10px;
-  border-radius: var(--radius-xs, 2px);
-  background: #0A0A0C !important;
-  border: 1px solid #27272A !important;
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  color: #71717A !important;
-  user-select: none;
-}
-
-[data-theme="light"] .context-pill {
-  background: #0A0A0C !important;
-  border-color: #27272A !important;
-}
-
-.context-icon {
-  display: inline-flex;
-  align-items: center;
-  opacity: 0.7;
-  color: #A1A1AA;
-}
-
-.context-pill strong {
-  color: #E4E4E7;
-  font-weight: 600;
-}
-
-.btn-clear-context {
-  width: 18px;
-  height: 18px;
-  border-radius: 2px;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  color: #71717A;
-  background: transparent;
-  border: none;
-  cursor: pointer;
-  transition: all 0.2s ease;
-}
-
-.btn-clear-context:hover {
-  color: #FFFFFF;
-  background: rgba(255, 255, 255, 0.12);
-}
-
-/* Toolbar Right: Shortcut Badge & Send/Stop Button */
-.composer-toolbar-right {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.kbd-hint {
-  font-size: 11px;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  color: #71717A;
-  display: inline-flex;
-  align-items: center;
-  gap: 2px;
-  user-select: none;
-}
-
-.kbd-hint kbd {
-  padding: 1px 4px;
-  border-radius: var(--radius-xs, 2px);
-  background: #141418;
-  border: 1px solid #27272A;
-  font-size: 10px;
-  color: #A1A1AA;
-}
-
-[data-theme="light"] .kbd-hint kbd {
-  background: #141418;
-  border-color: #27272A;
-}
-
-/* High-Contrast Send Button - Pure White / Silver */
-.btn-send-stop {
-  width: 32px;
-  height: 32px;
-  border-radius: var(--radius-full);
-  background: #FFFFFF !important;
-  color: #040404 !important;
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  border: none;
-  cursor: pointer;
-  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.9);
-  transition: all 0.16s ease;
-}
-
-.btn-send-stop:hover {
-  background: #E5E5EA !important;
-  transform: scale(1.04);
-}
-
-.btn-send-stop:active {
-  transform: scale(0.95);
-}
-
-/* Idle State Arrow Icon */
-.btn-send-stop .send-icon,
-.btn-send-stop svg {
-  width: 15px;
-  height: 15px;
-  stroke-width: 2.5;
-  stroke: currentColor;
-  fill: none;
-}
-
-/* Synchronized Streaming / Stop State - Elite Monochrome Inversion */
-.btn-send-stop.stop-state,
-.btn-send-stop.streaming {
-  background: #1C1C22 !important;
-  color: #FFFFFF !important;
-  border: 1px solid #D4D4D8 !important;
-  box-shadow: 0 0 12px rgba(255, 255, 255, 0.25) !important;
-}
-
-.btn-send-stop.stop-state:hover,
-.btn-send-stop.streaming:hover {
-  background: #27272A !important;
-  border-color: #FFFFFF !important;
-}
-
-.btn-send-stop.stop-state .stop-icon,
-.btn-send-stop.streaming .stop-icon {
-  width: 11px;
-  height: 11px;
-  background: currentColor;
-  border-radius: 1px;
-}
-
-.btn-send-stop.stop-state svg,
-.btn-send-stop.streaming svg {
-  fill: currentColor;
-  stroke: none;
-}
-
-/* ------------------------------------------------------------
- * 4. Mobile Responsive Dock
- * ------------------------------------------------------------ */
-@media (max-width: 768px) {
+/* Unified Composer Card, Pre-Send Route Preview & Limits Popover */
+@layer views {
   .composer-container {
-    bottom: 12px;
-    padding: 0 12px;
+    flex-shrink: 0;
+    padding: 8px 20px calc(16px + env(safe-area-inset-bottom, 0px));
+    background: var(--bg-app);
   }
 
-  .query-input {
-    font-size: 16px;
+  .composer-inner {
+    max-width: var(--chat-max-width);
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+  }
+
+  .composer-quick-chips {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    overflow-x: auto;
+    padding-bottom: 2px;
+    scrollbar-width: none;
+  }
+
+  .composer-quick-chips::-webkit-scrollbar {
+    display: none;
+  }
+
+  .composer-chip {
+    padding: 5px 11px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    font-size: 12px;
+    white-space: nowrap;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+  }
+
+  .composer-chip:hover {
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+  }
+
+  /* Live Pre-Send Route Preview Pill */
+  .route-preview-bar:not(.hidden) {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 6px 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    flex-wrap: wrap;
+  }
+
+  .route-preview-bar.is-shift {
+    border-color: var(--accent-primary);
+    background: var(--accent-primary-soft);
+    color: var(--text-primary);
+  }
+
+  .route-preview-bar.is-warn {
+    border-color: var(--status-warn);
+    background: var(--status-warn-bg);
+    color: var(--text-primary);
+  }
+
+  .route-preview-meta {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+    flex-wrap: wrap;
+  }
+
+  .composer-card {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    border-radius: var(--radius-xl);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-card);
+    box-shadow: var(--shadow-sm);
+    padding: 12px 14px 10px;
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  }
+
+  .composer-card:focus-within {
+    border-color: var(--border-focus);
+    box-shadow: 0 0 0 3px var(--accent-primary-soft), var(--shadow-sm);
+  }
+
+  .composer-textarea {
+    width: 100%;
+    min-height: 26px;
+    max-height: 200px;
+    border: none;
+    background: transparent;
+    color: var(--text-primary);
+    font-size: var(--font-size-body);
+    line-height: 1.5;
+    resize: none;
+    outline: none;
+    overflow-y: auto;
+  }
+
+  .composer-textarea::placeholder {
+    color: var(--text-muted);
+  }
+
+  .composer-bottom-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    margin-top: 10px;
+    padding-top: 8px;
+    border-top: 1px solid var(--border-subtle);
+    flex-wrap: wrap;
+  }
+
+  .composer-controls-left,
+  .composer-controls-right {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .composer-mode-pills {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    padding: 2px;
+    border-radius: var(--radius-full);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .composer-mode-pill {
+    padding: 5px 10px;
+    border-radius: var(--radius-full);
+    border: none;
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    font-weight: 540;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), color var(--transition-fast);
+  }
+
+  .composer-mode-pill:hover {
+    color: var(--text-primary);
+  }
+
+  .composer-mode-pill.active {
+    background: var(--bg-card);
+    color: var(--accent-primary);
+    font-weight: 620;
+    box-shadow: var(--shadow-xs);
+  }
+
+  .strategy-select-compact {
+    padding: 5px 8px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    color: var(--text-primary);
+    font-size: 12px;
+    cursor: pointer;
+  }
+
+  .composer-tool-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    padding: 5px 9px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: transparent;
+    color: var(--text-secondary);
+    font-size: 12px;
+    cursor: pointer;
+    transition: background-color var(--transition-fast), color var(--transition-fast), border-color var(--transition-fast);
+  }
+
+  .composer-tool-btn:hover,
+  .composer-tool-btn.is-active {
+    background: var(--accent-primary-soft);
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+  }
+
+  .context-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 8px;
+    border-radius: var(--radius-full);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    font-size: 11.5px;
+    color: var(--text-muted);
+  }
+
+  .context-clear-btn {
+    border: none;
+    background: transparent;
+    color: var(--text-muted);
+    cursor: pointer;
+    padding: 0 3px;
+    font-size: 12px;
+    line-height: 1;
+  }
+
+  .context-clear-btn:hover {
+    color: var(--status-err);
   }
 
   .kbd-hint {
-    display: none;
+    font-size: 11px;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+  }
+
+  .send-stop-btn {
+    width: 36px;
+    height: 36px;
+    border-radius: var(--radius-full);
+    border: none;
+    background: var(--accent-primary);
+    color: var(--text-inverse);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color var(--transition-fast), transform var(--transition-fast);
+  }
+
+  .send-stop-btn:hover:not(:disabled) {
+    background: var(--accent-primary-hover);
+    transform: translateY(-1px);
+  }
+
+  .send-stop-btn.is-streaming {
+    background: var(--status-err);
+    width: auto;
+    min-width: 36px;
+    padding: 0 12px;
+    font-size: var(--font-size-xs);
+    font-weight: 600;
+  }
+
+  /* Limits Popover */
+  .limits-popover:not(.hidden) {
+    padding: 12px 14px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-elevated);
+    box-shadow: var(--shadow-md);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    font-size: var(--font-size-xs);
+  }
+
+  .limits-popover-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+
+  .limit-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+  }
+
+  .limit-field label {
+    font-weight: 600;
+    color: var(--text-secondary);
+  }
+
+  .limit-field select,
+  .limit-field input {
+    padding: 6px 9px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-strong);
+    background: var(--bg-input);
+    color: var(--text-primary);
+    font-size: var(--font-size-xs);
+  }
+
+  @media (max-width: 720px) {
+    .composer-container {
+      padding: 6px 12px calc(12px + env(safe-area-inset-bottom, 0px));
+    }
+
+    .kbd-hint {
+      display: none;
+    }
+
+    .limits-popover-grid {
+      grid-template-columns: 1fr;
+    }
   }
 }

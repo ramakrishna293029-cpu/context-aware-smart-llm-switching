@@ -18,33 +18,10 @@
  * @private
  * @returns {(url: string, options?: RequestInit) => Promise<Response>}
  */
+import { apiFetch } from "./api.js";
+
 function getTransportFetch() {
-  if (typeof window !== "undefined" && typeof window.apiFetch === "function") {
-    return window.apiFetch;
-  }
-  if (typeof globalThis !== "undefined" && typeof globalThis.apiFetch === "function") {
-    return globalThis.apiFetch;
-  }
-
-  // Resilient fallback fetcher
-  return async (url, options = {}) => {
-    let headers = {
-      "Content-Type": "application/json",
-      "Accept": "text/event-stream, application/json, text/plain, */*",
-    };
-
-    if (typeof window !== "undefined" && window.SettingsManager?.getHeaders) {
-      try {
-        const customHeaders = await window.SettingsManager.getHeaders();
-        headers = { ...headers, ...customHeaders };
-      } catch (e) {
-        console.warn("[stream.js] Failed to retrieve settings headers:", e);
-      }
-    }
-
-    const mergedHeaders = { ...headers, ...(options.headers || {}) };
-    return fetch(url, { ...options, headers: mergedHeaders });
-  };
+  return apiFetch;
 }
 
 /**
@@ -202,25 +179,58 @@ function dispatchSseEvent(eventType, data, callbacks, state = {}) {
 
     case "error": {
       let message = "Unknown streaming error occurred";
+      let status = undefined;
+      let eligibility = null;
       if (typeof data === "string") {
         message = data;
       } else if (typeof data === "object" && data !== null) {
-        message = data.detail || data.message || (data.data && (data.data.detail || data.data.message)) || JSON.stringify(data);
+        const rawDetail = data.detail;
+        if (typeof rawDetail === "string" && rawDetail.trim()) {
+          message = rawDetail;
+        } else if (rawDetail && typeof rawDetail === "object") {
+          message = rawDetail.message || rawDetail.error || JSON.stringify(rawDetail);
+          eligibility = rawDetail.eligibility || null;
+        } else {
+          message = data.message || (data.data && (data.data.detail || data.data.message)) || JSON.stringify(data);
+        }
+        status = data.status ?? data.code ?? data.status_code;
+        if (!eligibility) eligibility = data.eligibility || data.data?.eligibility || null;
       }
+      const sseErr = new Error(message);
+      sseErr.isSseExplicitError = true;
+      if (status !== undefined) sseErr.status = status;
+      if (eligibility) sseErr.eligibility = eligibility;
+      state.hasExplicitSseError = true;
+      state.explicitSseError = sseErr;
       if (typeof onPipelineStatus === "function") {
-        onPipelineStatus("error", { message });
+        onPipelineStatus("error", { message, status, eligibility });
       }
       if (typeof onError === "function") {
-        onError(message);
+        state.notifiedOnError = true;
+        onError(message, sseErr);
       }
-      break;
+      throw sseErr;
     }
 
     default: {
       // Unhandled or custom event type
       if (typeof data === "object" && data !== null) {
-        if (data.detail && typeof onError === "function") {
-          onError(data.detail);
+        if (data.detail) {
+          const msg = typeof data.detail === "string"
+            ? data.detail
+            : (data.detail.message || JSON.stringify(data.detail));
+          const sseErr = new Error(msg);
+          sseErr.isSseExplicitError = true;
+          if (data.detail?.eligibility || data.eligibility) {
+            sseErr.eligibility = data.detail?.eligibility || data.eligibility;
+          }
+          state.hasExplicitSseError = true;
+          state.explicitSseError = sseErr;
+          if (typeof onError === "function") {
+            state.notifiedOnError = true;
+            onError(msg, sseErr);
+          }
+          throw sseErr;
         } else if ((data.text || data.delta) && typeof onDelta === "function") {
           onDelta(data.text || data.delta);
         }
@@ -318,14 +328,23 @@ async function executeUnaryFallback(payload, signal, callbacks) {
 
   if (!resp.ok) {
     const errorData = await resp.json().catch(() => ({}));
-    const errorMessage = errorData.detail || errorData.message || `Unary fallback HTTP ${resp.status}`;
+    const rawDetail = errorData?.detail;
+    const errorMessage = typeof rawDetail === "string"
+      ? rawDetail
+      : (rawDetail?.message || errorData?.message || `Unary fallback HTTP ${resp.status}`);
+    const err = new Error(errorMessage);
+    err.status = resp.status;
+    err.payload = errorData;
+    err.eligibility = (rawDetail && typeof rawDetail === "object" ? rawDetail.eligibility : null)
+      || errorData?.eligibility
+      || null;
     if (typeof onPipelineStatus === "function") {
-      onPipelineStatus("error", { message: errorMessage });
+      onPipelineStatus("error", { message: errorMessage, status: resp.status, eligibility: err.eligibility });
     }
     if (typeof onError === "function") {
-      onError(errorMessage);
+      onError(errorMessage, err);
     }
-    throw new Error(errorMessage);
+    throw err;
   }
 
   const data = await resp.json();
@@ -440,6 +459,15 @@ async function executeStreamingChat(
     cbDone = signalOrOptions.onDone;
     cbError = signalOrOptions.onError;
     cbPipelineStatus = signalOrOptions.onPipelineStatus;
+  } else if (onAnalyzer && typeof onAnalyzer === "object") {
+    signal = signalOrOptions;
+    cbAnalyzer = onAnalyzer.onAnalyzer;
+    cbRouting = onAnalyzer.onRouting;
+    cbReasoningDelta = onAnalyzer.onReasoningDelta;
+    cbDelta = onAnalyzer.onDelta;
+    cbDone = onAnalyzer.onDone;
+    cbError = onAnalyzer.onError;
+    cbPipelineStatus = onAnalyzer.onPipelineStatus;
   } else {
     signal = signalOrOptions;
     cbAnalyzer = onAnalyzer;
@@ -479,6 +507,9 @@ async function executeStreamingChat(
     lastDeltaTime: 0,
     hasEmittedDelta: false,
     hasEmittedReasoning: false,
+    hasExplicitSseError: false,
+    explicitSseError: null,
+    notifiedOnError: false,
   };
 
   // Track deltas to prevent fallback duplication once streaming has commenced
@@ -575,7 +606,26 @@ async function executeStreamingChat(
     }
   } catch (streamErr) {
     // Cleanly propagate user aborts
-    if (streamErr.name === "AbortError" || signal?.aborted) {
+    if (streamErr?.name === "AbortError" || signal?.aborted) {
+      throw streamErr;
+    }
+
+    // Explicit SSE error events must NOT fall back to unary /api/chat
+    if (streamErr?.isSseExplicitError || streamState.hasExplicitSseError) {
+      if (streamErr && typeof streamErr === "object") {
+        streamErr.isSseExplicitError = true;
+        if (streamState.explicitSseError) {
+          if (!streamErr.status && streamState.explicitSseError.status !== undefined) {
+            streamErr.status = streamState.explicitSseError.status;
+          }
+          if (!streamErr.eligibility && streamState.explicitSseError.eligibility) {
+            streamErr.eligibility = streamState.explicitSseError.eligibility;
+          }
+        }
+      }
+      if (!streamState.notifiedOnError && typeof cbError === "function") {
+        cbError(streamErr?.message || "Streaming error", streamErr);
+      }
       throw streamErr;
     }
 
@@ -590,7 +640,7 @@ async function executeStreamingChat(
     const errMessage = streamErr.message || "Streaming connection terminated unexpectedly";
     console.error("[stream.js] Streaming error during token emission:", streamErr);
     if (typeof cbError === "function") {
-      cbError(errMessage);
+      cbError(errMessage, streamErr);
     }
     throw streamErr;
   } finally {
@@ -604,18 +654,5 @@ async function executeStreamingChat(
   }
 }
 
-// Expose on global window and globalThis for script-tag compatibility
-if (typeof window !== "undefined") {
-  window.executeStreamingChat = executeStreamingChat;
-  window.parseSseBlock = parseSseBlock;
-  window.executeUnaryFallback = executeUnaryFallback;
-}
-if (typeof globalThis !== "undefined") {
-  globalThis.executeStreamingChat = executeStreamingChat;
-  globalThis.parseSseBlock = parseSseBlock;
-  globalThis.executeUnaryFallback = executeUnaryFallback;
-}
-
-// Export for modern ES module bundlers and imports
 export { executeStreamingChat, parseSseBlock, executeUnaryFallback };
 export default executeStreamingChat;

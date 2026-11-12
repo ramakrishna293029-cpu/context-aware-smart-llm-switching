@@ -1,500 +1,268 @@
-/**
- * ============================================================================
- * S-Tier Base Stylesheet & Spatial Layout System
- * Inspired by Linear, Apple Human Interface Guidelines & Claude Web
- *
- * Implements:
- * 1. Global Viewport Lock with Pure OLED Black Canvas (#000000).
- * 2. Zero Ambient Clutter: No CRT scanlines, no animated radar, no laser borders.
- * 3. High-Legibility Typography with Optical Kerning & Tabular Figures.
- * 4. Micro Spring Feedback (0-latency pointerdown response).
- * 5. Minimalist Translucent Scrollbars & Clean Header Shell.
- * ============================================================================
- */
-
-/* --------------------------------------------------------------------------
- * 1. Global Reset & Box Hygiene
- * -------------------------------------------------------------------------- */
-*,
-*::before,
-*::after {
-  box-sizing: border-box;
-  margin: 0;
-  padding: 0;
-}
-
-/* --------------------------------------------------------------------------
- * 2. Canvas Viewport Lock
- * -------------------------------------------------------------------------- */
-html,
-body {
-  height: 100dvh;
-  width: 100vw;
-  max-height: 100dvh;
-  max-width: 100vw;
-  overflow: hidden !important;
-  margin: 0;
-  padding: 0;
-  background-color: var(--bg-app);
-  color: var(--text-primary);
-  font-family: var(--font-sans);
-  font-size: var(--font-size-body);
-  line-height: var(--leading-normal);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: var(--tracking-normal);
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  -webkit-text-size-adjust: 100%;
-  text-size-adjust: 100%;
-  text-rendering: optimizeLegibility;
-  overscroll-behavior: none;
-  touch-action: manipulation;
-  user-select: none;
-  position: relative;
-}
-
-/* Allow text selection in readable message content, inputs, and code */
-p,
-span,
-pre,
-code,
-input,
-textarea,
-[data-selectable="true"],
-.markdown-body {
-  user-select: text;
-}
-
-/* Refined Calm Selection Highlight */
-::selection {
-  background-color: rgba(255, 255, 255, 0.20);
-  color: #FFFFFF;
-}
-
-/* --------------------------------------------------------------------------
- * 3. Typography Scale & Hierarchy
- * -------------------------------------------------------------------------- */
-h1 {
-  font-size: var(--font-size-hero, 24px);
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  line-height: var(--leading-tight);
-}
-
-h2 {
-  font-size: var(--font-size-title, 18px);
-  font-weight: 600;
-  letter-spacing: -0.02em;
-  line-height: var(--leading-tight);
-}
-
-h3 {
-  font-size: var(--font-size-h2, 16px);
-  font-weight: 600;
-  letter-spacing: -0.015em;
-  line-height: var(--leading-normal);
-}
-
-h4, h5, h6 {
-  font-size: var(--font-size-body, 14px);
-  font-weight: 500;
-  letter-spacing: -0.01em;
-  line-height: var(--leading-normal);
-}
-
-code,
-pre,
-kbd {
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-}
-
-/* --------------------------------------------------------------------------
- * 4. Interactive Form Controls Reset
- * -------------------------------------------------------------------------- */
-button,
-input,
-textarea,
-select {
-  font-family: inherit;
-  font-size: inherit;
-  font-feature-settings: inherit;
-  letter-spacing: inherit;
-  color: inherit;
-  background: none;
-  border: none;
-  outline: none;
-  margin: 0;
-  padding: 0;
-  -webkit-appearance: none;
-  appearance: none;
-}
-
-button {
-  cursor: pointer;
-  touch-action: manipulation;
-}
-
-button:disabled,
-input:disabled,
-textarea:disabled {
-  opacity: 0.35;
-  cursor: not-allowed;
-  pointer-events: none;
-}
-
-/* Subtle, Accessible Focus Ring */
-:focus-visible {
-  outline: 1.5px solid var(--border-active);
-  outline-offset: 2px;
-}
-
-/* Micro Spring Feedback on Press */
-button:active,
-.btn-icon:active,
-.btn-primary:active,
-.btn-secondary:active,
-.sidebar-nav-item:active,
-.session-item:active {
-  transform: scale(0.985);
-  transition: transform var(--spring-instant);
-}
-
-/* --------------------------------------------------------------------------
- * 5. Minimalist Translucent Scrollbars
- * -------------------------------------------------------------------------- */
-::-webkit-scrollbar {
-  width: 5px;
-  height: 5px;
-}
-
-::-webkit-scrollbar-track {
-  background: transparent;
-}
-
-::-webkit-scrollbar-thumb {
-  background: rgba(255, 255, 255, 0.14);
-  background-clip: padding-box;
-  border-radius: var(--radius-full);
-  border: 1px solid transparent;
-  transition: background var(--spring-fast);
-}
-
-::-webkit-scrollbar-thumb:hover {
-  background: rgba(255, 255, 255, 0.28);
-  background-clip: padding-box;
-}
-
-[data-theme="light"] ::-webkit-scrollbar-thumb {
-  background: rgba(0, 0, 0, 0.16);
-  background-clip: padding-box;
-}
-
-[data-theme="light"] ::-webkit-scrollbar-thumb:hover {
-  background: rgba(0, 0, 0, 0.32);
-  background-clip: padding-box;
-}
-
-* {
-  scrollbar-width: thin;
-  scrollbar-color: rgba(255, 255, 255, 0.14) transparent;
-}
-
-[data-theme="light"] * {
-  scrollbar-color: rgba(0, 0, 0, 0.16) transparent;
-}
-
-/* --------------------------------------------------------------------------
- * 6. Vector SVG Symbols
- * -------------------------------------------------------------------------- */
-.icon-sym {
-  width: 15px;
-  height: 15px;
-  display: inline-block;
-  vertical-align: middle;
-  flex-shrink: 0;
-  stroke: currentColor;
-  fill: none;
-  pointer-events: none;
-}
-
-/* --------------------------------------------------------------------------
- * 7. Master Layout & Shell
- * -------------------------------------------------------------------------- */
-.app-layout {
-  display: flex;
-  height: 100dvh;
-  width: 100vw;
-  overflow: hidden;
-  background-color: var(--bg-app);
-  position: relative;
-}
-
-/* Main Canvas Area with Precision HUD Micro-Grid */
-.main-canvas {
-  flex: 1 1 0;
-  min-width: 0;
-  height: 100dvh;
-  display: flex;
-  flex-direction: column;
-  position: relative;
-  background-color: var(--bg-app);
-  background-image: 
-    linear-gradient(rgba(255, 255, 255, 0.015) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.015) 1px, transparent 1px);
-  background-size: 24px 24px;
-  overflow: hidden !important;
-}
-
-/* Topbar Header */
-.canvas-header {
-  height: var(--header-height);
-  padding: 0 20px;
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  border-bottom: 1px solid var(--border-subtle);
-  background: var(--bg-glass);
-  backdrop-filter: var(--backdrop-glass);
-  -webkit-backdrop-filter: var(--backdrop-glass);
-  box-shadow: 0 1px 0 0 rgba(255, 255, 255, 0.02);
-  z-index: 20;
-  flex-shrink: 0;
-  position: relative;
-}
-
-.header-left {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  min-width: 0;
-}
-
-/* Breadcrumb Navigation */
-.workspace-crumb {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  font-size: 13px;
-  color: var(--text-muted);
-  min-width: 0;
-}
-
-.crumb-icon {
-  display: inline-flex;
-  align-items: center;
-  color: var(--text-muted);
-}
-
-.crumb-project {
-  color: var(--text-secondary);
-  font-weight: 500;
-  font-size: 13px;
-  letter-spacing: -0.01em;
-}
-
-.crumb-sep {
-  color: var(--text-muted);
-  font-size: 12px;
-  opacity: 0.5;
-}
-
-.crumb-active-title {
-  color: var(--text-primary);
-  font-weight: 500;
-  font-size: 13px;
-  max-width: 340px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.header-right {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  flex-shrink: 0;
-}
-
-/* Sidebar Toggle Trigger when collapsed */
-.sidebar-open-btn {
-  display: none;
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-  background: var(--bg-surface);
-  border: 1px solid var(--border-subtle);
-  cursor: pointer;
-  transition: all var(--spring-fast);
-}
-
-.sidebar.collapsed ~ .main-canvas .sidebar-open-btn {
-  display: flex !important;
-}
-
-.sidebar-open-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--border-mid);
-  background-color: var(--bg-surface-hover);
-}
-
-/* Header Tool Buttons */
-.header-tool-btn {
-  width: 30px;
-  height: 30px;
-  border-radius: var(--radius-sm);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  color: var(--text-secondary);
-  border: 1px solid var(--border-subtle);
-  background: var(--bg-surface);
-  cursor: pointer;
-  transition: all var(--spring-fast);
-}
-
-.header-tool-btn:hover {
-  color: var(--text-primary);
-  border-color: var(--border-mid);
-  background-color: var(--bg-surface-hover);
-}
-
-/* Engine Status & Strategy Pills - Enterprise Monochrome HUD */
-.strategy-badge-pill,
-.engine-status-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
-  padding: 4px 10px;
-  border-radius: var(--radius-xs, 2px);
-  background: #0A0A0C;
-  border: 1px solid var(--border-subtle, #1C1C1F);
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--text-secondary, #A1A1AA);
-  user-select: none;
-  letter-spacing: -0.01em;
-  transition: border-color var(--spring-fast), color var(--spring-fast);
-}
-
-.strategy-badge-pill:hover,
-.engine-status-pill:hover {
-  border-color: rgba(255, 255, 255, 0.22);
-  color: #FFFFFF;
-}
-
-.status-pulse-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background-color: #FFFFFF;
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.45);
-}
-
-/* --------------------------------------------------------------------------
- * 8. View Switcher System & Spatial Panels
- * -------------------------------------------------------------------------- */
-.views-wrapper {
-  flex: 1 1 0;
-  min-height: 0;
-  display: flex;
-  position: relative;
-  overflow: hidden;
-}
-
-.view-panel {
-  display: none;
-  flex: 1 1 0;
-  min-height: 0;
-  width: 100%;
-  height: 100%;
-  position: relative;
-  overflow: hidden;
-}
-
-.view-panel.active {
-  display: flex;
-  flex-direction: column;
-  animation: panelFadeIn 0.20s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-@keyframes panelFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(2px);
+/* Base Reset, App Shell Layout & Header */
+@layer reset {
+  *,
+  *::before,
+  *::after {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+
+  html,
+  body {
+    height: 100%;
+    max-width: 100%;
+    overflow: hidden;
+  }
+
+  body {
+    font-family: var(--font-sans);
+    font-size: var(--font-size-body);
+    line-height: 1.55;
+    word-spacing: 0.05em;
+    font-feature-settings: "kern" 1;
+    background: var(--bg-app);
+    color: var(--text-primary);
+    -webkit-font-smoothing: antialiased;
+    -moz-osx-font-smoothing: grayscale;
+    text-rendering: optimizeLegibility;
+  }
+
+  button,
+  input,
+  select,
+  textarea {
+    font: inherit;
+    color: inherit;
+  }
+
+  a {
+    color: var(--accent-primary);
+    text-decoration: none;
+  }
+
+  a:hover {
+    text-decoration: underline;
   }
 }
 
-/* --------------------------------------------------------------------------
- * 9. Utilities & Accessibility
- * -------------------------------------------------------------------------- */
-.tabular-mono {
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-}
-
-.truncate {
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-.sr-only {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border-width: 0;
-}
-
-/* --------------------------------------------------------------------------
- * 10. Responsive Breakpoint Overrides
- * -------------------------------------------------------------------------- */
-@media (max-width: 768px) {
-  .canvas-header {
-    padding: 0 14px;
+@layer base {
+  .app-shell {
+    display: flex;
+    width: 100%;
+    height: 100dvh;
+    overflow: hidden;
+    background: var(--bg-app);
   }
 
-  .crumb-active-title {
-    max-width: clamp(100px, 34vw, 200px);
+  .main-canvas {
+    flex: 1 1 0%;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    height: 100dvh;
+    overflow: hidden;
+    position: relative;
+    background: var(--bg-app);
   }
 
-  .sidebar-open-btn {
-    display: flex !important;
+  /* Quiet Top Header */
+  .top-header {
+    height: var(--header-height);
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    padding: 0 20px;
+    border-bottom: 1px solid var(--border-subtle);
+    background: var(--glass-bg);
+    backdrop-filter: blur(12px);
+    -webkit-backdrop-filter: blur(12px);
+    z-index: var(--z-header);
   }
-}
 
-@media (max-width: 480px) {
-  .crumb-project,
-  .crumb-sep {
+  .header-left,
+  .header-right {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    min-width: 0;
+  }
+
+  .mobile-menu-btn {
     display: none;
   }
 
-  .canvas-header {
-    padding: 0 10px;
+  .active-session-title {
+    font-size: var(--font-size-subhead);
+    font-weight: 600;
+    color: var(--text-primary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: min(360px, 44vw);
   }
-}
 
-@media (prefers-reduced-motion: reduce) {
-  .view-panel.active {
-    animation: none !important;
+  .header-strategy-badge {
+    font-size: var(--font-size-xs);
+    font-weight: 560;
+    padding: 4px 10px;
+    border-radius: var(--radius-full);
+    background: var(--accent-primary-soft);
+    color: var(--accent-primary);
+    white-space: nowrap;
   }
-  button:active,
-  .btn-icon:active,
-  .btn-primary:active,
-  .sidebar-nav-item:active {
-    transform: none !important;
+
+  .engine-status-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    white-space: nowrap;
+  }
+
+  .header-kbd-trigger {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    color: var(--text-muted);
+    font-size: var(--font-size-xs);
+    cursor: pointer;
+    transition: border-color var(--transition-fast), color var(--transition-fast);
+  }
+
+  .header-kbd-trigger:hover {
+    border-color: var(--border-strong);
+    color: var(--text-primary);
+  }
+
+  .kbd-chip {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+    color: var(--text-secondary);
+  }
+
+  /* View Switching */
+  .view-panel {
+    flex: 1 1 0%;
+    min-height: 0;
+    min-width: 0;
+    display: none;
+    flex-direction: column;
+    overflow: hidden;
+  }
+
+  .view-panel.active {
+    display: flex;
+  }
+
+  .view-scroll-container {
+    flex: 1 1 0%;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 28px clamp(16px, 3vw, 36px) 48px;
+  }
+
+  .view-inner {
+    max-width: 1120px;
+    margin: 0 auto;
+    display: flex;
+    flex-direction: column;
+    gap: 22px;
+  }
+
+  .view-header-row {
+    display: flex;
+    align-items: flex-end;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+  }
+
+  .view-title {
+    font-family: var(--font-serif);
+    font-size: 1.55rem;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
+  }
+
+  .view-subtitle {
+    font-size: var(--font-size-sm);
+    color: var(--text-secondary);
+    margin-top: 4px;
+  }
+
+  .view-actions {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+  }
+
+  /* Custom thin scrollbars */
+  ::-webkit-scrollbar {
+    width: 7px;
+    height: 7px;
+  }
+
+  ::-webkit-scrollbar-track {
+    background: transparent;
+  }
+
+  ::-webkit-scrollbar-thumb {
+    background: var(--border-strong);
+    border-radius: var(--radius-full);
+  }
+
+  ::-webkit-scrollbar-thumb:hover {
+    background: var(--text-muted);
+  }
+
+  @media (max-width: 900px) {
+    .mobile-menu-btn {
+      display: inline-flex;
+    }
+
+    .header-kbd-trigger {
+      display: none;
+    }
+  }
+
+  @media (max-width: 600px) {
+    .top-header {
+      padding: 0 12px;
+      gap: 8px;
+    }
+
+    .header-strategy-badge {
+      display: none;
+    }
+
+    .engine-status-badge {
+      padding: 4px 8px;
+    }
+  }
+
+  @media (prefers-reduced-transparency: reduce) {
+    .top-header {
+      backdrop-filter: none;
+      -webkit-backdrop-filter: none;
+    }
   }
 }

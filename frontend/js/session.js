@@ -43,6 +43,16 @@ class SessionManager {
         this.sessions = [];
       }
 
+      for (const sess of this.sessions) {
+        if (Array.isArray(sess?.messages)) {
+          for (const msg of sess.messages) {
+            if (msg && !msg.comparePrevious && msg.meta?.comparePrevious) {
+              msg.comparePrevious = msg.meta.comparePrevious;
+            }
+          }
+        }
+      }
+
       if (this.sessions.length === 0) {
         this.createSession("New Conversation", true);
       } else if (!this.activeSessionId || !this.sessions.some(s => s.id === this.activeSessionId)) {
@@ -181,6 +191,8 @@ class SessionManager {
    * @param {string} id
    */
   deleteSession(id) {
+    const idx = this.sessions.findIndex(s => s.id === id);
+    const removed = idx !== -1 ? JSON.parse(JSON.stringify(this.sessions[idx])) : null;
     this.sessions = this.sessions.filter(s => s.id !== id);
 
     if (this.sessions.length === 0) {
@@ -191,7 +203,85 @@ class SessionManager {
     }
 
     this.save();
-    this._notify("delete", { id, activeSession: this.getActive() });
+    this._notify("delete", { id, removed, idx, activeSession: this.getActive() });
+    return { removed, idx };
+  }
+
+  /**
+   * Restores a deleted session snapshot (for inline Undo toast).
+   */
+  restoreSessionSnapshot(snapshot, idx = 0) {
+    if (!snapshot || !snapshot.id) return null;
+    const insertAt = Math.max(0, Math.min(idx, this.sessions.length));
+    this.sessions.splice(insertAt, 0, snapshot);
+    this.activeSessionId = snapshot.id;
+    this.save();
+    this._notify("restore", { session: snapshot });
+    return snapshot;
+  }
+
+  /**
+   * Removes all sessions except the currently active one.
+   */
+  deleteOtherSessions() {
+    const active = this.getActive();
+    const removedList = this.sessions.filter(s => !active || s.id !== active.id);
+    if (!active) return removedList;
+    this.sessions = [active];
+    this.save();
+    this._notify("clearOthers", { session: active, removedCount: removedList.length });
+    return removedList;
+  }
+
+  /**
+   * Replaces or restores the entire sessions array cleanly (for Clear all Undo).
+   */
+  restoreAllSessions(snapshotList, activeId) {
+    if (!Array.isArray(snapshotList) || snapshotList.length === 0) return;
+    this.sessions = JSON.parse(JSON.stringify(snapshotList));
+    this.activeSessionId = activeId || this.sessions[0].id;
+    this.save();
+    this._notify("restore", { sessions: this.sessions });
+  }
+
+  /**
+   * Creates a branched copy of the active session preserving messages before `beforeIndex`.
+   */
+  branchFromMessage(beforeIndex, newTitleSuffix = "(Branch)") {
+    const active = this.getActive();
+    if (!active) return null;
+    const sliced = Array.isArray(active.messages)
+      ? JSON.parse(JSON.stringify(active.messages.slice(0, Math.max(0, beforeIndex))))
+      : [];
+    const rand = Math.random().toString(36).substring(2, 7);
+    const branched = {
+      id: `sess_${Date.now()}_${rand}`,
+      title: `${active.title.replace(/\s*\(Branch\)$/i, "")} ${newTitleSuffix}`.trim(),
+      createdAt: Date.now(),
+      updatedAt: Date.now(),
+      messages: sliced,
+    };
+    this.sessions.unshift(branched);
+    this.activeSessionId = branched.id;
+    this.save();
+    this._notify("create", { session: branched });
+    return branched;
+  }
+
+  /**
+   * Returns the most recent assistant model ID used in the active session.
+   */
+  getLastModelId() {
+    const active = this.getActive();
+    if (!active || !Array.isArray(active.messages)) return null;
+    for (let i = active.messages.length - 1; i >= 0; i--) {
+      const m = active.messages[i];
+      if (m.role === "assistant") {
+        const model = m.selected_model || m.model || m.meta?.selected_model || m.meta?.model;
+        if (model) return model;
+      }
+    }
+    return null;
   }
 
   /**
@@ -335,6 +425,9 @@ class SessionManager {
       if (existing) {
         existing.content = strContent;
         existing.meta = { ...existing.meta, ...cleanMeta };
+        if (cleanMeta.comparePrevious) {
+          existing.comparePrevious = cleanMeta.comparePrevious;
+        }
         existing.updatedAt = now;
         active.updatedAt = now;
         this.save();
@@ -359,6 +452,7 @@ class SessionManager {
       content: strContent,
       timestamp: now,
       meta: cleanMeta,
+      ...(cleanMeta.comparePrevious ? { comparePrevious: cleanMeta.comparePrevious } : {}),
     };
 
     active.messages.push(message);
@@ -372,6 +466,57 @@ class SessionManager {
     this.save();
     this._notify("message", { session: active, message });
     return message;
+  }
+
+  /**
+   * Updates an existing message at `index` in place (e.g. for Retry & Compare),
+   * storing `comparePrevious` at top-level on `msg` and persisting immediately.
+   *
+   * @param {number} index
+   * @param {Object|((msg: Object) => Object)} patch
+   * @param {string|null} [sessionId=null]
+   * @returns {Object|null}
+   */
+  updateMessageAt(index, patch, sessionId = null) {
+    const session = sessionId ? this.getSessionById(sessionId) : this.getActive();
+    if (!session || !Array.isArray(session.messages)) return null;
+    if (!Number.isInteger(index) || index < 0 || index >= session.messages.length) return null;
+
+    const current = session.messages[index];
+    const resolvedPatch = typeof patch === "function" ? patch(current) : patch;
+    if (!resolvedPatch || typeof resolvedPatch !== "object") return current;
+
+    const nextMeta = resolvedPatch.meta && typeof resolvedPatch.meta === "object"
+      ? { ...resolvedPatch.meta }
+      : (current.meta ? { ...current.meta } : {});
+
+    let comparePrevious = current.comparePrevious;
+    if (resolvedPatch.comparePrevious !== undefined) {
+      comparePrevious = resolvedPatch.comparePrevious;
+    } else if (nextMeta.comparePrevious !== undefined) {
+      comparePrevious = nextMeta.comparePrevious;
+    }
+    if (comparePrevious && nextMeta.comparePrevious === undefined) {
+      nextMeta.comparePrevious = comparePrevious;
+    }
+
+    const updated = {
+      ...current,
+      ...resolvedPatch,
+      meta: nextMeta,
+      updatedAt: Date.now(),
+    };
+    if (comparePrevious) {
+      updated.comparePrevious = comparePrevious;
+    } else if (resolvedPatch.comparePrevious === null) {
+      delete updated.comparePrevious;
+    }
+
+    session.messages[index] = updated;
+    session.updatedAt = Date.now();
+    this.save();
+    this._notify("update", { session, message: updated, index });
+    return updated;
   }
 
   /**
@@ -631,14 +776,6 @@ class SessionManager {
     }
     return null;
   }
-}
-
-// Attach to window and globalThis for backwards compatibility with non-module scripts
-if (typeof window !== "undefined") {
-  window.SessionManager = SessionManager;
-}
-if (typeof globalThis !== "undefined") {
-  globalThis.SessionManager = SessionManager;
 }
 
 export { SessionManager };

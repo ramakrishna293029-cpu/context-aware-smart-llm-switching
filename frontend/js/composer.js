@@ -1,629 +1,515 @@
 /**
- * Context-Aware Smart LLM Switcher - Floating Island Prompt Composer
- * Chunk 6: composer.js (Apple HIG & Fluid Motion Principles)
- * 
- * Features:
- * - Floating monolithic island anchored to viewport bottom with backdrop blur.
- * - Fluid auto-resizing textarea with strict scale bounds (38px to 180px).
- * - Responsive platform-aware keyboard shortcut indicators (Cmd/Ctrl+Enter, Shift+Enter).
- * - Routing mode selector pills (Smart LinUCB, Balanced, Cost, Fast, Quality, Direct).
- * - Dynamic dual-state circular action button (Send / Stop generation) with tactile press feedback.
- * - Quick prompt suggestion chips with one-click insertion.
- * - Real-time conversation memory context pill synchronization.
- * - Clean modular ES6+ exports with global fallback attachments.
+ * @file composer.js
+ * @description Prompt Composer, Strategy Mode Selector, Limits Popover & Pre-Send Route Preview.
  */
 
-// Helper to safely escape HTML attributes and strings
-function escapeHtml(str) {
-  if (!str) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
-}
+import {
+  $,
+  escapeHtml,
+  formatMoney,
+  formatTierBadge,
+  formatTierName,
+  normalizeTierKey,
+  shortModelName,
+  showToast,
+} from "./utils.js";
+import { AppStore, subscribeStore } from "./store.js";
+import { fetchRoutePreview } from "./api.js";
 
-// Full strategy display name and alias mapping
 export const STRATEGY_NAMES = {
-  smart: "Smart LinUCB",
-  linucb: "Smart LinUCB",
-  smart_linucb: "Smart LinUCB",
+  smart: "Balanced",
+  linucb: "Balanced",
+  smart_linucb: "Balanced",
   balanced: "Balanced",
-  lowest_cost: "Cost",
-  cost: "Cost",
-  fastest: "Fast",
-  fast: "Fast",
-  highest_quality: "Quality",
-  quality: "Quality",
-  direct: "Direct",
+  lowest_cost: "Lowest Cost",
+  cost: "Lowest Cost",
+  fastest: "Fastest",
+  fast: "Fastest",
+  highest_quality: "Best Quality",
+  quality: "Best Quality",
+  direct: "Lowest Cost",
 };
 
-// Routing mode selector pills definition
 export const ROUTING_MODES = [
-  { id: "smart", value: "balanced", label: "Smart LinUCB", short: "Smart", title: "Smart LinUCB Contextual Bandit Dynamic Routing" },
-  { id: "balanced", value: "balanced", label: "Balanced", short: "Balanced", title: "Balanced Cost & Capability Tradeoff" },
-  { id: "lowest_cost", value: "lowest_cost", label: "Cost", short: "Cost", title: "Lowest Cost Optimization Priority" },
-  { id: "fastest", value: "fastest", label: "Fast", short: "Fast", title: "Lowest Latency Velocity Priority" },
-  { id: "highest_quality", value: "highest_quality", label: "Quality", short: "Quality", title: "Frontier Highest Intelligence Tier" },
-  { id: "direct", value: "lowest_cost", label: "Direct", short: "Direct", title: "Direct Gemini Flash-Lite Single-Pass" },
+  { id: "balanced", value: "balanced", label: "Balanced", short: "Balanced", title: "Balanced quality, speed, and cost" },
+  { id: "lowest_cost", value: "lowest_cost", label: "Lowest Cost", short: "Save Cost", title: "Prefer lowest cost models that handle the task" },
+  { id: "fastest", value: "fastest", label: "Fastest", short: "Fastest", title: "Minimize response latency" },
+  { id: "highest_quality", value: "highest_quality", label: "Best Quality", short: "Quality", title: "Prefer top-capability frontier models" },
 ];
 
-// Curated prompt suggestion chips
 export const QUICK_PROMPTS = [
-  { id: "semantic", label: "Semantic Caching", icon: "⚡", query: "Summarize the primary benefits of semantic caching in 2 bullet points." },
-  { id: "database", label: "Relational vs NoSQL", icon: "⚖️", query: "Compare relational databases and document stores for high-throughput write workloads." },
-  { id: "cache", label: "Thread-Safe LRU", icon: "🐍", query: "Write a thread-safe Python implementation of an LRU Cache with TTL expiration." },
-  { id: "proof", label: "Proof of √2", icon: "📐", query: "Prove that the square root of 2 is irrational and analyze its algebraic implications." },
-  { id: "summary", label: "Model Routing", icon: "🚀", query: "Explain how context-aware LLM switching optimizes API costs and latency." },
+  { id: "semantic", label: "Explain semantic caching", query: "Summarize the primary benefits of semantic caching in 2 concise bullet points." },
+  { id: "database", label: "SQL vs NoSQL tradeoff", query: "Compare relational databases and document stores for high-throughput write workloads." },
+  { id: "cache", label: "Thread-safe Python LRU", query: "Write a thread-safe Python implementation of an LRU Cache with TTL expiration." },
+  { id: "proof", label: "Prove sqrt(2) irrational", query: "Prove that the square root of 2 is irrational and explain why the argument generalizes." },
 ];
 
-/**
- * Helper to query DOM elements safely by ID.
- * @param {string} id 
- * @returns {HTMLElement|null}
- */
-function getEl(id) {
-  return typeof document !== "undefined" ? document.getElementById(id) : null;
-}
+let _onSubmitCb = null;
+let _onStopCb = null;
+let _onStrategyCb = null;
+let _onClearContextCb = null;
+let _onInspectPreviewCb = null;
+let _getLastModelIdCb = null;
+let _getHistoryCb = null;
+let _previewTimer = null;
+let _previewAbort = null;
+let _composerWired = false;
 
-/**
- * Detects client OS platform to provide authentic Apple vs PC keyboard shortcut formatting.
- * @returns {{isMac: boolean, modKey: string, keySymbol: string, sendShortcut: string, sendTitle: string, newlineHint: string, fullHint: string}}
- */
 export function getPlatformShortcutInfo() {
   const isMac = typeof navigator !== "undefined" &&
     Boolean(
-      (navigator.userAgentData?.platform && navigator.userAgentData.platform.toLowerCase().includes("mac")) ||
+      navigator.userAgentData?.platform?.toLowerCase().includes("mac") ||
       /Mac|iPod|iPhone|iPad/.test(navigator.platform || navigator.userAgent)
     );
-
   return {
     isMac,
-    modKey: isMac ? "⌘" : "Ctrl",
-    keySymbol: "↵",
-    sendShortcut: isMac ? "⌘↵" : "Ctrl↵",
-    sendTitle: isMac ? "Send Message (⌘+Enter or Enter)" : "Send Message (Ctrl+Enter or Enter)",
+    modKey: isMac ? "Cmd" : "Ctrl",
+    keySymbol: "Enter",
+    sendShortcut: isMac ? "Cmd+Enter" : "Ctrl+Enter",
+    sendTitle: "Send message (Enter to send, Shift+Enter for newline)",
     newlineHint: "Shift+Enter for newline",
-    fullHint: isMac ? "⌘↵ to send · ⇧↵ for newline" : "Ctrl↵ to send · ⇧↵ for newline",
+    fullHint: "Enter to send · Shift+Enter newline",
   };
 }
 
-/**
- * Dynamically updates the keyboard shortcut indicator badge based on active platform.
- */
 export function updateKeyboardShortcutIndicator() {
-  const kbdHint = document.querySelector(".kbd-hint") || getEl("kbd-shortcut-hint");
-  if (!kbdHint) return;
-  const info = getPlatformShortcutInfo();
-  kbdHint.innerHTML = `<kbd class="kbd-mod">${info.modKey}</kbd><kbd class="kbd-sym">${info.keySymbol}</kbd>`;
-  kbdHint.setAttribute("title", `${info.sendTitle} · ${info.newlineHint}`);
-}
-
-/**
- * Synchronizes header strategy badge, composer strategy selector dropdown, and mode pills.
- * 
- * @param {string} strategy - 'smart' | 'balanced' | 'lowest_cost' | 'fastest' | 'highest_quality' | 'direct'
- */
-export function updateStrategyBadge(strategy) {
-  const normStrategy = (strategy || "balanced").toLowerCase().trim();
-  const displayName = STRATEGY_NAMES[normStrategy] || "Balanced";
-
-  // Update header pill label
-  const headerBadge = getEl("header-strategy-badge");
-  if (headerBadge) {
-    const label = headerBadge.querySelector(".pill-label");
-    if (label) {
-      label.textContent = displayName;
-    }
+  const hint = $("kbd-shortcut-hint");
+  if (hint) {
+    hint.textContent = getPlatformShortcutInfo().fullHint;
   }
-
-  // Update composer dropdown selector if out of sync
-  const strategySelect = getEl("strategy-select");
-  if (strategySelect) {
-    const mappedVal = (normStrategy === "smart" || normStrategy === "direct") ? "balanced" : normStrategy;
-    if (strategySelect.value !== mappedVal && strategySelect.querySelector(`option[value="${mappedVal}"]`)) {
-      strategySelect.value = mappedVal;
-    }
-  }
-
-  // Update active state in mode pills if present
-  document.querySelectorAll(".composer-mode-pill").forEach((pill) => {
-    const pillStrat = pill.dataset.strategy || pill.dataset.modeId;
-    const isMatch = pillStrat === normStrategy || pill.dataset.modeId === normStrategy;
-    pill.classList.toggle("active", isMatch);
-  });
-}
-
-/**
- * Updates the conversation context memory counter in the composer toolbar pill.
- * 
- * @param {number} [count] - Optional explicit turn count. If omitted, queries sessionManager.
- */
-export function updateContextCounter(count) {
-  let turns = count;
-
-  if (typeof turns !== "number") {
-    const active = typeof window !== "undefined" && window.sessionManager
-      ? window.sessionManager.getActive()
-      : null;
-    turns = (active && Array.isArray(active.messages)) ? active.messages.length : 0;
-  }
-
-  const counterEl = getEl("context-turn-count");
-  if (counterEl) {
-    counterEl.textContent = turns.toString();
-  }
-
-  const contextPill = getEl("context-pill");
-  if (contextPill) {
-    contextPill.setAttribute("title", `Conversation Memory Window: ${turns} turns active`);
+  const kbdChip = $("header-kbd-chip");
+  if (kbdChip) {
+    kbdChip.textContent = getPlatformShortcutInfo().isMac ? "Cmd+K" : "Ctrl+K";
   }
 }
 
-/**
- * Toggles the action button state between Send (arrow up) and Stop (square stop) states with tactile press feedback.
- * 
- * @param {boolean} isStreaming - True if generation is currently streaming
- */
-export function setStreamingState(isStreaming) {
-  const btn = getEl("send-stop-btn");
-  const icon = getEl("send-btn-icon");
-  if (!btn || !icon) return;
+export function updateStrategyBadge(strategy = "balanced") {
+  const label = STRATEGY_NAMES[strategy] || "Balanced";
+  const badge = $("header-strategy-badge");
+  if (badge) badge.textContent = label;
+}
 
-  if (isStreaming) {
-    btn.classList.add("stop-state");
-    btn.title = "Stop Generation (Esc)";
-    btn.setAttribute("aria-label", "Stop Generation");
-    icon.innerHTML = '<svg class="icon-sym" aria-hidden="true"><use href="#i-stop"/></svg>';
-  } else {
-    btn.classList.remove("stop-state");
-    const info = getPlatformShortcutInfo();
-    btn.title = `Send Message (${info.sendShortcut} or Enter)`;
-    btn.setAttribute("aria-label", "Send Message");
-    icon.innerHTML = '<svg class="icon-sym" aria-hidden="true"><use href="#i-arrow-up"/></svg>';
+export function updateContextCounter(turns = 0) {
+  const el = $("context-turn-count");
+  if (!el) return;
+  const count = Math.max(0, Number(turns) || 0);
+  el.textContent = `${count} ${count === 1 ? "turn" : "turns"}`;
+}
+
+export function setStreamingState(streaming) {
+  AppStore.isStreaming = Boolean(streaming);
+  const btn = $("send-stop-btn");
+  const icon = $("send-btn-icon");
+  if (btn) {
+    btn.classList.toggle("is-streaming", Boolean(streaming));
+    btn.title = streaming ? "Stop generating (Esc)" : "Send prompt (Enter)";
+    btn.setAttribute("aria-label", streaming ? "Stop generating" : "Send prompt");
+    btn.type = streaming ? "button" : "submit";
+  }
+  if (icon) {
+    icon.innerHTML = streaming
+      ? '<svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><rect x="6" y="6" width="12" height="12" rx="2" /></svg>'
+      : '<svg width="16" height="16" aria-hidden="true"><use href="#i-send" /></svg>';
   }
 }
 
-/**
- * Checks whether generation is currently marked as streaming.
- * @returns {boolean}
- */
-export function isStreamingActive() {
-  const btn = getEl("send-stop-btn");
-  return btn ? btn.classList.contains("stop-state") : false;
+export function autoResizeComposerInput() {
+  const ta = $("query-input");
+  if (!ta) return;
+  ta.style.height = "auto";
+  const maxH = 200;
+  ta.style.height = `${Math.min(maxH, Math.max(26, ta.scrollHeight))}px`;
 }
 
-/**
- * Automatically adjusts the textarea height based on content strictly between 38px and 180px.
- * @param {HTMLTextAreaElement} [textareaEl] 
- */
-export function autoResizeComposerInput(textareaEl) {
-  const input = textareaEl || getEl("query-input");
-  if (!input) return;
-
-  input.style.height = "auto";
-  const newHeight = Math.min(Math.max(input.scrollHeight, 38), 180);
-  input.style.height = `${newHeight}px`;
-}
-
-/**
- * Resets the query input value and restores default 38px height.
- */
 export function resetComposerInput() {
-  const input = getEl("query-input");
-  if (input) {
-    input.value = "";
-    input.style.height = "38px";
+  const ta = $("query-input");
+  if (ta) {
+    ta.value = "";
+    autoResizeComposerInput();
   }
+  hideRoutePreview();
 }
 
-/**
- * Programmatically sets value in the query input, recalculates height, and focuses.
- * @param {string} text 
- */
 export function setComposerValue(text) {
-  const input = getEl("query-input");
-  if (input) {
-    input.value = text || "";
-    autoResizeComposerInput(input);
-    input.focus();
-  }
+  const ta = $("query-input");
+  if (!ta) return;
+  ta.value = text || "";
+  autoResizeComposerInput();
+  ta.focus();
+  scheduleRoutePreview();
 }
 
-/**
- * Focuses the prompt input textarea.
- */
-export function focusComposer() {
-  const input = getEl("query-input");
-  if (input) {
-    input.focus();
-  }
-}
-
-/**
- * Retrieves the current prompt query from the textarea.
- * @returns {string}
- */
 export function getComposerQuery() {
-  const input = getEl("query-input");
-  return input ? input.value.trim() : "";
+  return ($("query-input")?.value || "").trim();
 }
 
-/**
- * Retrieves the currently selected routing strategy value.
- * @returns {string}
- */
 export function getComposerStrategy() {
-  const strategySelect = getEl("strategy-select");
-  return strategySelect ? strategySelect.value : "balanced";
+  return $("strategy-select")?.value || AppStore.strategy || "balanced";
 }
 
-/**
- * Halts active streaming generation.
- */
-export function stopGeneration() {
-  if (typeof window !== "undefined") {
-    if (window.activeAbortController) {
-      window.activeAbortController.abort();
-      window.activeAbortController = null;
-    }
-    if (typeof window.showToast === "function") {
-      window.showToast("Generation stopped", "info");
-    }
-  }
-  setStreamingState(false);
+export function renderComposerModePills(activeStrategy = "balanced") {
+  const wrap = $("composer-mode-pills");
+  const sel = $("strategy-select");
+  if (sel) sel.value = activeStrategy;
+  if (!wrap) return;
+
+  wrap.innerHTML = ROUTING_MODES.map((m) => `
+    <button
+      type="button"
+      class="composer-mode-pill${m.value === activeStrategy ? " active" : ""}"
+      data-strategy="${escapeHtml(m.value)}"
+      title="${escapeHtml(m.title)}"
+      aria-pressed="${m.value === activeStrategy}"
+    >${escapeHtml(m.short)}</button>
+  `).join("");
 }
 
-/**
- * Renders or synchronizes the routing mode selector pills in the composer toolbar.
- * 
- * @param {HTMLElement} [containerEl] - Target container element
- * @param {string} [currentStrategy='balanced'] - Current active strategy
- * @param {Function} [onSelect] - Selection callback: (strategy) => void
- */
-export function renderComposerModePills(containerEl, currentStrategy = "balanced", onSelect) {
-  let target = containerEl || getEl("composer-mode-pills");
-  if (!target) {
-    const wrapper = document.querySelector(".strategy-selector-wrapper");
-    if (wrapper) {
-      target = document.createElement("div");
-      target.id = "composer-mode-pills";
-      target.className = "composer-mode-pills";
-      wrapper.appendChild(target);
-    }
-  }
-  if (!target) return;
-
-  const norm = (currentStrategy || "balanced").toLowerCase().trim();
-  target.innerHTML = ROUTING_MODES.map((mode) => {
-    const isActive = mode.id === norm || mode.value === norm;
-    return `
-      <button 
-        type="button" 
-        class="composer-mode-pill ${isActive ? "active" : ""}" 
-        data-mode-id="${mode.id}"
-        data-strategy="${mode.value || mode.id}"
-        title="${escapeHtml(mode.title || mode.label)}"
-      >
-        <span class="mode-pill-label">${escapeHtml(mode.label)}</span>
-      </button>
-    `;
-  }).join("");
-
-  target.querySelectorAll(".composer-mode-pill").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const strat = btn.dataset.strategy;
-      updateStrategyBadge(strat);
-      if (typeof onSelect === "function") {
-        onSelect(strat);
-      }
-    });
-  });
-}
-
-/**
- * Mounts and wires quick prompt suggestion chips above the composer dock.
- * 
- * @param {Object} [options]
- * @param {boolean} [options.autoSubmit=false] - Whether to submit immediately upon chip click
- */
-export function setupQuickPromptChips(options = {}) {
-  const chipsContainer = getEl("composer-quick-chips") || document.querySelector(".composer-quick-chips");
-  const composerContainer = document.querySelector(".composer-container");
-  const composerCard = getEl("composer-form") || document.querySelector(".composer-card");
-
-  let container = chipsContainer;
-  if (!container && composerContainer && composerCard) {
-    container = document.createElement("div");
-    container.id = "composer-quick-chips";
-    container.className = "composer-quick-chips";
-    composerContainer.insertBefore(container, composerCard);
-  }
-
-  if (!container) return;
-
-  container.innerHTML = QUICK_PROMPTS.map((prompt) => `
-    <button type="button" class="composer-chip" data-query="${escapeHtml(prompt.query)}" title="${escapeHtml(prompt.query)}">
-      <span class="chip-icon">${prompt.icon}</span>
-      <span class="chip-text">${escapeHtml(prompt.label)}</span>
+export function setupQuickPromptChips() {
+  const wrap = $("composer-quick-chips");
+  if (!wrap) return;
+  wrap.innerHTML = QUICK_PROMPTS.map((q) => `
+    <button type="button" class="composer-chip" data-query="${escapeHtml(q.query)}">
+      ${escapeHtml(q.label)}
     </button>
   `).join("");
+}
 
-  container.querySelectorAll(".composer-chip").forEach((chip) => {
-    chip.addEventListener("click", () => {
-      const q = chip.dataset.query;
-      if (!q) return;
-      setComposerValue(q);
-      if (options.autoSubmit) {
-        const form = getEl("composer-form");
-        if (form) {
-          if (typeof form.requestSubmit === "function") form.requestSubmit();
-          else form.dispatchEvent(new Event("submit", { bubbles: true, cancelable: true }));
-        }
+function updateLimitsLabel() {
+  const btn = $("limits-popover-btn");
+  const label = $("limits-btn-label");
+  const hasDeadline = Boolean(AppStore.deadlineMs);
+  const hasBudget = Boolean(AppStore.maxBudgetUsd);
+  if (btn) btn.classList.toggle("is-active", hasDeadline || hasBudget);
+  if (!label) return;
+  const parts = [];
+  if (hasDeadline) parts.push(`${AppStore.deadlineMs}ms`);
+  if (hasBudget) parts.push(`$${AppStore.maxBudgetUsd}`);
+  label.textContent = parts.length ? parts.join(" · ") : "Limits";
+}
+
+export function hideRoutePreview() {
+  clearTimeout(_previewTimer);
+  _previewTimer = null;
+  if (_previewAbort) {
+    try { _previewAbort.abort(); } catch {}
+    _previewAbort = null;
+  }
+  const bar = $("route-preview-bar");
+  if (bar) bar.classList.add("hidden");
+  AppStore.routePreview = null;
+}
+
+export async function triggerImmediateRoutePreview() {
+  const query = getComposerQuery();
+  if (!query) {
+    hideRoutePreview();
+    showToast("Type a prompt first to preview model selection", "info");
+    return;
+  }
+  clearTimeout(_previewTimer);
+  _previewTimer = null;
+  await runRoutePreview(query);
+}
+
+function scheduleRoutePreview() {
+  clearTimeout(_previewTimer);
+  const query = getComposerQuery();
+  if (!query || query.length < 4) {
+    hideRoutePreview();
+    return;
+  }
+  _previewTimer = setTimeout(() => {
+    runRoutePreview(query);
+  }, 320);
+}
+
+async function runRoutePreview(query) {
+  if (_previewAbort) {
+    try { _previewAbort.abort(); } catch {}
+  }
+  _previewAbort = new AbortController();
+
+  const bar = $("route-preview-bar");
+  const badge = $("route-preview-badge");
+  const textEl = $("route-preview-text");
+  if (!bar || !badge || !textEl) return;
+
+  try {
+    const history = typeof _getHistoryCb === "function" ? _getHistoryCb() : [];
+    const data = await fetchRoutePreview({
+      query,
+      history,
+      strategy: getComposerStrategy(),
+      max_budget_usd: AppStore.maxBudgetUsd || undefined,
+    }, _previewAbort.signal);
+
+    AppStore.routePreview = data;
+    const selObj = typeof data.selected_model === "object" && data.selected_model !== null ? data.selected_model : null;
+    const selId = selObj ? (selObj.model_id || selObj.name) : data.selected_model;
+    const matchedCatalog = (AppStore.models || []).find(
+      (m) =>
+        m.model_id === selId ||
+        m.endpoint_model === selId ||
+        m.id === selId ||
+        normalizeTierKey(m.tier) === normalizeTierKey(selObj?.tier || data.target_tier || selId)
+    );
+    const tierKey = normalizeTierKey(selObj?.tier || data.target_tier || data.tier || matchedCatalog?.tier || selId);
+    const tierShort = formatTierBadge(tierKey);
+    const model = shortModelName(selObj || data.selected_model || data.model);
+    const prevModel = typeof _getLastModelIdCb === "function" ? _getLastModelIdCb() : null;
+    const prevTierKey = prevModel ? normalizeTierKey(prevModel) : "";
+    const prevTierShort = prevTierKey ? formatTierBadge(prevTierKey) : "";
+    const isShift = Boolean(prevModel && selId && shortModelName(prevModel) !== model);
+    const estLatVal = data.estimated_latency_ms ?? matchedCatalog?.expected_latency_ms ?? matchedCatalog?.avg_latency_ms;
+
+    const estTokObj = typeof data.estimated_tokens === "object" && data.estimated_tokens !== null
+      ? data.estimated_tokens
+      : null;
+    const inTokens = Number(estTokObj?.input_tokens ?? (typeof data.estimated_tokens === "number" ? data.estimated_tokens : 0));
+    const outTokens = Number(estTokObj?.output_tokens ?? 0);
+    const inPrice = Number(matchedCatalog?.input_price_per_mtok ?? matchedCatalog?.input_price_per_1m ?? matchedCatalog?.input_cost_per_1m ?? 0);
+    const outPrice = Number(matchedCatalog?.output_price_per_mtok ?? matchedCatalog?.output_price_per_1m ?? matchedCatalog?.output_cost_per_1m ?? 0);
+    const computedCost = matchedCatalog && (inTokens > 0 || outTokens > 0)
+      ? (inTokens * inPrice) / 1_000_000 + (outTokens * outPrice) / 1_000_000
+      : null;
+    const estCostVal = data.estimated_cost_usd ?? computedCost;
+
+    const costEst = estCostVal != null && Number.isFinite(estCostVal) ? `~${formatMoney(estCostVal)}` : "";
+    const latEst = estLatVal != null && Number.isFinite(Number(estLatVal)) ? `~${Math.round(Number(estLatVal))} ms` : "";
+
+    const ineligibleMap = data.eligibility?.ineligible_models;
+    const ineligibleEntries = ineligibleMap && typeof ineligibleMap === "object" && !Array.isArray(ineligibleMap)
+      ? Object.entries(ineligibleMap)
+      : [];
+    let excludedNote = "";
+    if (ineligibleEntries.length > 0) {
+      const [firstMid, firstReason] = ineligibleEntries[0];
+      const exclSpec = (AppStore.models || []).find((m) => m.model_id === firstMid || m.id === firstMid);
+      const exclLabel = exclSpec?.tier ? formatTierName(exclSpec.tier) : shortModelName(firstMid);
+      excludedNote = ineligibleEntries.length === 1
+        ? `${exclLabel} excluded (${firstReason})`
+        : `${ineligibleEntries.length} models excluded (${exclLabel}: ${firstReason})`;
+    }
+
+    badge.dataset.tier = tierKey;
+    badge.textContent = tierShort;
+
+    bar.classList.remove("hidden", "is-shift", "is-warn");
+    const metricsPart = [costEst, latEst].filter(Boolean).join(" · ");
+    const suffixParts = [metricsPart, excludedNote].filter(Boolean).join(" · ");
+    const suffix = suffixParts ? ` · ${suffixParts}` : "";
+
+    if (isShift) {
+      bar.classList.add("is-shift");
+      const shiftHeadline = prevTierShort && prevTierShort !== tierShort
+        ? `Shift: ${prevTierShort} to ${tierShort} (${model})`
+        : `Shift: ${shortModelName(prevModel)} to ${model}`;
+      textEl.textContent = `${shiftHeadline}${suffix}`;
+    } else {
+      textEl.textContent = `Will route to ${tierShort} (${model})${suffix}`;
+    }
+  } catch (err) {
+    if (err?.name === "AbortError") return;
+    const elig = err?.eligibility || err?.payload?.detail?.eligibility || err?.payload?.eligibility || null;
+    const rawMsg = (typeof err?.message === "string" && err.message !== "[object Object]" ? err.message : "")
+      || err?.payload?.detail?.message
+      || err?.payload?.message
+      || "";
+    const isConstraintErr =
+      err?.status === 422 ||
+      err?.status === 429 ||
+      err?.status === 503 ||
+      Boolean(elig && elig.eligible_count === 0) ||
+      /budget|deadline|constraint|no eligible/i.test(rawMsg);
+
+    if (isConstraintErr) {
+      bar.classList.remove("hidden", "is-shift");
+      bar.classList.add("is-warn");
+      badge.dataset.tier = "tier_4";
+      badge.textContent = "Limit";
+      const excludedCount = elig?.ineligible_models && typeof elig.ineligible_models === "object"
+        ? Object.keys(elig.ineligible_models).length
+        : 0;
+      const summary = rawMsg || (excludedCount
+        ? `${excludedCount} models excluded by your budget or deadline cap.`
+        : "Strict budget or deadline ruled out eligible models.");
+      textEl.textContent = `${summary} — relax Limits to continue.`;
+      if (elig) {
+        AppStore.routePreview = { eligibility: elig, error: summary };
+      }
+    }
+  }
+}
+
+export function setupComposer({
+  onSubmit,
+  onStop,
+  onStrategyChange,
+  onClearContext,
+  onInspectPreview,
+  getLastModelId,
+  getHistory,
+} = {}) {
+  _onSubmitCb = onSubmit;
+  _onStopCb = onStop;
+  _onStrategyCb = onStrategyChange;
+  _onClearContextCb = onClearContext;
+  _onInspectPreviewCb = onInspectPreview;
+  _getLastModelIdCb = getLastModelId;
+  _getHistoryCb = getHistory;
+
+  if (_composerWired || typeof document === "undefined") return;
+  _composerWired = true;
+
+  const form = $("composer-form");
+  const ta = $("query-input");
+  const pillsWrap = $("composer-mode-pills");
+  const chipsWrap = $("composer-quick-chips");
+  const sel = $("strategy-select");
+  const sendStopBtn = $("send-stop-btn");
+  const clearCtxBtn = $("clear-context-btn");
+  const limitsBtn = $("limits-popover-btn");
+  const limitsPopover = $("limits-popover");
+  const deadlineSel = $("limit-deadline-select");
+  const budgetSel = $("limit-budget-select");
+  const clearLimitsBtn = $("clear-limits-btn");
+  const closeLimitsBtn = $("close-limits-btn");
+  const previewTriggerBtn = $("route-preview-trigger-btn");
+  const explainBtn = $("route-preview-explain-btn");
+
+  renderComposerModePills(AppStore.strategy || "balanced");
+  updateStrategyBadge(AppStore.strategy || "balanced");
+  setupQuickPromptChips();
+  updateKeyboardShortcutIndicator();
+  updateLimitsLabel();
+
+  if (ta) {
+    ta.addEventListener("input", () => {
+      autoResizeComposerInput();
+      scheduleRoutePreview();
+    });
+    ta.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && !e.shiftKey) {
+        e.preventDefault();
+        if (AppStore.isStreaming) return;
+        const q = getComposerQuery();
+        if (q) _onSubmitCb?.(q, getComposerStrategy());
       }
     });
+  }
+
+  if (form) {
+    form.addEventListener("submit", (e) => {
+      e.preventDefault();
+      if (AppStore.isStreaming) {
+        _onStopCb?.();
+        return;
+      }
+      const q = getComposerQuery();
+      if (q) _onSubmitCb?.(q, getComposerStrategy());
+    });
+  }
+
+  if (sendStopBtn) {
+    sendStopBtn.addEventListener("click", (e) => {
+      if (AppStore.isStreaming) {
+        e.preventDefault();
+        _onStopCb?.();
+      }
+    });
+  }
+
+  const applyStrategy = (val) => {
+    AppStore.strategy = val;
+    renderComposerModePills(val);
+    updateStrategyBadge(val);
+    _onStrategyCb?.(val);
+    scheduleRoutePreview();
+  };
+
+  if (pillsWrap) {
+    pillsWrap.addEventListener("click", (e) => {
+      const btn = e.target.closest(".composer-mode-pill");
+      if (!btn) return;
+      const val = btn.getAttribute("data-strategy");
+      if (val) applyStrategy(val);
+    });
+  }
+
+  if (sel) {
+    sel.addEventListener("change", () => applyStrategy(sel.value));
+  }
+
+  if (chipsWrap) {
+    chipsWrap.addEventListener("click", (e) => {
+      const chip = e.target.closest(".composer-chip");
+      if (!chip) return;
+      const q = chip.getAttribute("data-query");
+      if (q) setComposerValue(q);
+    });
+  }
+
+  if (clearCtxBtn) {
+    clearCtxBtn.addEventListener("click", () => _onClearContextCb?.());
+  }
+
+  if (limitsBtn && limitsPopover) {
+    limitsBtn.addEventListener("click", () => {
+      const hidden = limitsPopover.classList.toggle("hidden");
+      limitsBtn.setAttribute("aria-expanded", String(!hidden));
+    });
+  }
+
+  if (closeLimitsBtn && limitsPopover) {
+    closeLimitsBtn.addEventListener("click", () => {
+      limitsPopover.classList.add("hidden");
+      limitsBtn?.setAttribute("aria-expanded", "false");
+    });
+  }
+
+  if (deadlineSel) {
+    deadlineSel.addEventListener("change", () => {
+      AppStore.deadlineMs = deadlineSel.value ? Number(deadlineSel.value) : null;
+      updateLimitsLabel();
+      scheduleRoutePreview();
+    });
+  }
+
+  if (budgetSel) {
+    budgetSel.addEventListener("change", () => {
+      AppStore.maxBudgetUsd = budgetSel.value ? Number(budgetSel.value) : null;
+      updateLimitsLabel();
+      scheduleRoutePreview();
+    });
+  }
+
+  if (clearLimitsBtn) {
+    clearLimitsBtn.addEventListener("click", () => {
+      AppStore.deadlineMs = null;
+      AppStore.maxBudgetUsd = null;
+      if (deadlineSel) deadlineSel.value = "";
+      if (budgetSel) budgetSel.value = "";
+      updateLimitsLabel();
+      scheduleRoutePreview();
+    });
+  }
+
+  if (previewTriggerBtn) {
+    previewTriggerBtn.addEventListener("click", () => {
+      triggerImmediateRoutePreview();
+    });
+  }
+
+  if (explainBtn) {
+    explainBtn.addEventListener("click", () => {
+      if (AppStore.routePreview) {
+        _onInspectPreviewCb?.(AppStore.routePreview, getComposerQuery());
+      }
+    });
+  }
+
+  subscribeStore("strategy", ({ value }) => {
+    renderComposerModePills(value);
+    updateStrategyBadge(value);
   });
 }
-
-/**
- * Initializes and wires up the Floating Island Prompt Composer.
- * 
- * @param {Object} [options]
- * @param {Function} [options.onSubmit] - Callback invoked when prompt is submitted: (query, strategy, event)
- * @param {Function} [options.onStop] - Callback invoked when stop button is clicked during stream
- * @param {Function} [options.onStrategyChange] - Callback invoked when strategy selector changes: (strategy)
- * @param {Function} [options.onClearContext] - Callback invoked when clear context button is clicked
- */
-export function setupComposer(options = {}, onStop) {
-  let opts = options;
-  if (typeof options === "function") {
-    opts = { onSubmit: options, onStop: onStop };
-  }
-
-  const form = getEl("composer-form");
-  const input = getEl("query-input");
-  const strategySelect = getEl("strategy-select");
-  const clearContextBtn = getEl("clear-context-btn");
-  const messagesContainer = getEl("chat-messages");
-
-  // Prevent default HTML form submission unconditionally
-  if (form && !form._hasDefaultPrevent) {
-    form._hasDefaultPrevent = true;
-    form.addEventListener("submit", (e) => e.preventDefault());
-  }
-
-  // Track user scroll position in chat messages container
-  if (messagesContainer && !messagesContainer._hasScrollTracker) {
-    messagesContainer._hasScrollTracker = true;
-    messagesContainer.addEventListener("scroll", () => {
-      const threshold = 80;
-      const distFromBottom = messagesContainer.scrollHeight - messagesContainer.scrollTop - messagesContainer.clientHeight;
-      if (typeof window !== "undefined") {
-        window.isUserScrolledUp = distFromBottom > threshold;
-      }
-    });
-  }
-
-  // Auto-resize textarea on input with strict scale bounds (38px to 180px)
-  if (input && !input._hasAutoResize) {
-    input._hasAutoResize = true;
-    input.addEventListener("input", () => {
-      autoResizeComposerInput(input);
-    });
-
-    // Enter or Cmd/Ctrl+Enter to send (Shift+Enter for multiline newline)
-    input.addEventListener("keydown", (e) => {
-      const isSend = (e.key === "Enter" && !e.shiftKey) || (e.key === "Enter" && (e.metaKey || e.ctrlKey));
-      if (isSend && !e.isComposing) {
-        e.preventDefault();
-        if (isStreamingActive()) {
-          if (typeof opts.onStop === "function") {
-            opts.onStop();
-          } else {
-            stopGeneration();
-          }
-        } else if (form) {
-          if (typeof form.requestSubmit === "function") {
-            form.requestSubmit();
-          } else {
-            form.dispatchEvent(new Event("submit", { cancelable: true, bubbles: true }));
-          }
-        }
-      } else if (e.key === "Escape" && isStreamingActive()) {
-        e.preventDefault();
-        if (typeof opts.onStop === "function") {
-          opts.onStop();
-        } else {
-          stopGeneration();
-        }
-      }
-    });
-  }
-
-  // Update platform-aware shortcut hint
-  updateKeyboardShortcutIndicator();
-
-  // Strategy Selector change handler
-  if (strategySelect && !strategySelect._hasChangeHandler) {
-    strategySelect._hasChangeHandler = true;
-    strategySelect.addEventListener("change", async () => {
-      const val = strategySelect.value;
-      updateStrategyBadge(val);
-
-      // Persist strategy preference to SettingsManager if available
-      try {
-        if (typeof window !== "undefined" && window.SettingsManager) {
-          const settings = await window.SettingsManager.load();
-          if (settings && settings.preferences) {
-            settings.preferences.strategy = val;
-            await window.SettingsManager.save(settings);
-          }
-        }
-      } catch (err) {
-        console.warn("[composer.js] Could not persist strategy preference:", err);
-      }
-
-      if (typeof opts.onStrategyChange === "function") {
-        opts.onStrategyChange(val);
-      }
-    });
-  }
-
-  // Clear Context button handler
-  if (clearContextBtn && !clearContextBtn._hasClickHandler) {
-    clearContextBtn._hasClickHandler = true;
-    clearContextBtn.addEventListener("click", () => {
-      if (typeof opts.onClearContext === "function") {
-        opts.onClearContext();
-        return;
-      }
-
-      // Default context clearing behavior
-      if (typeof window !== "undefined" && window.sessionManager) {
-        const active = window.sessionManager.getActive();
-        if (active && Array.isArray(active.messages) && active.messages.length > 0) {
-          if (confirm("Clear memory for this session?")) {
-            active.messages = [];
-            window.sessionManager.save();
-            if (typeof window.renderActiveSessionMessages === "function") {
-              window.renderActiveSessionMessages();
-            }
-            if (typeof window.showToast === "function") {
-              window.showToast("Conversation memory cleared", "info");
-            }
-            updateContextCounter(0);
-          }
-        } else {
-          updateContextCounter(0);
-        }
-      }
-    });
-  }
-
-  // Form submit handler (if consumer passed an onSubmit callback)
-  if (form && typeof opts.onSubmit === "function" && !form._hasCustomSubmit) {
-    form._hasCustomSubmit = true;
-    form.addEventListener("submit", async (e) => {
-      e.preventDefault();
-
-      if (isStreamingActive()) {
-        if (typeof opts.onStop === "function") {
-          opts.onStop();
-        } else {
-          stopGeneration();
-        }
-        return;
-      }
-
-      const query = input ? input.value.trim() : "";
-      if (!query) return;
-
-      const strategy = strategySelect ? strategySelect.value : "balanced";
-      resetComposerInput();
-
-      await opts.onSubmit(query, strategy, e);
-    });
-  }
-
-  // Mount quick prompt suggestion chips
-  setupQuickPromptChips({ autoSubmit: false });
-
-  // Initialize context counter from active session on setup
-  updateContextCounter();
-}
-
-// Global browser window attachment for non-bundled scripts
-if (typeof window !== "undefined") {
-  window.setupComposer = setupComposer;
-  window.setStreamingState = setStreamingState;
-  window.updateContextCounter = updateContextCounter;
-  window.updateStrategyBadge = updateStrategyBadge;
-  window.autoResizeComposerInput = autoResizeComposerInput;
-  window.resetComposerInput = resetComposerInput;
-  window.setComposerValue = setComposerValue;
-  window.focusComposer = focusComposer;
-  window.getComposerQuery = getComposerQuery;
-  window.getComposerStrategy = getComposerStrategy;
-  window.stopGeneration = stopGeneration;
-  window.isStreamingActive = isStreamingActive;
-  window.renderComposerModePills = renderComposerModePills;
-  window.setupQuickPromptChips = setupQuickPromptChips;
-  window.getPlatformShortcutInfo = getPlatformShortcutInfo;
-  window.updateKeyboardShortcutIndicator = updateKeyboardShortcutIndicator;
-  window.ROUTING_MODES = ROUTING_MODES;
-  window.STRATEGY_NAMES = STRATEGY_NAMES;
-  window.QUICK_PROMPTS = QUICK_PROMPTS;
-
-  window.ComposerModule = {
-    setupComposer,
-    setStreamingState,
-    updateContextCounter,
-    updateStrategyBadge,
-    autoResizeComposerInput,
-    resetComposerInput,
-    setComposerValue,
-    focusComposer,
-    getComposerQuery,
-    getComposerStrategy,
-    stopGeneration,
-    isStreamingActive,
-    renderComposerModePills,
-    setupQuickPromptChips,
-    getPlatformShortcutInfo,
-    updateKeyboardShortcutIndicator,
-    ROUTING_MODES,
-    STRATEGY_NAMES,
-    QUICK_PROMPTS,
-  };
-}
-
-if (typeof globalThis !== "undefined") {
-  globalThis.setupComposer = setupComposer;
-  globalThis.setStreamingState = setStreamingState;
-  globalThis.updateContextCounter = updateContextCounter;
-  globalThis.updateStrategyBadge = updateStrategyBadge;
-  globalThis.ComposerModule = typeof window !== "undefined" ? window.ComposerModule : {
-    setupComposer,
-    setStreamingState,
-    updateContextCounter,
-    updateStrategyBadge,
-    autoResizeComposerInput,
-    resetComposerInput,
-    setComposerValue,
-    focusComposer,
-    getComposerQuery,
-    getComposerStrategy,
-    stopGeneration,
-    isStreamingActive,
-    renderComposerModePills,
-    setupQuickPromptChips,
-    getPlatformShortcutInfo,
-    updateKeyboardShortcutIndicator,
-    ROUTING_MODES,
-    STRATEGY_NAMES,
-    QUICK_PROMPTS,
-  };
-}
-
-export default {
-  setupComposer,
-  setStreamingState,
-  updateContextCounter,
-  updateStrategyBadge,
-  autoResizeComposerInput,
-  resetComposerInput,
-  setComposerValue,
-  focusComposer,
-  getComposerQuery,
-  getComposerStrategy,
-  stopGeneration,
-  isStreamingActive,
-  renderComposerModePills,
-  setupQuickPromptChips,
-  getPlatformShortcutInfo,
-  updateKeyboardShortcutIndicator,
-  ROUTING_MODES,
-  STRATEGY_NAMES,
-  QUICK_PROMPTS,
-};

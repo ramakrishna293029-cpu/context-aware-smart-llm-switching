@@ -66,9 +66,19 @@ class SettingsManager {
         groqTier5: "openai/gpt-oss-120b",
         custom: "",
       },
+      tierOverrides: {
+        tier_1: "",
+        tier_2: "",
+        tier_3: "",
+        tier_4: "",
+        tier_5: "",
+        tier_6: "",
+      },
       preferences: {
         theme: "dark",
         strategy: "balanced",
+        keyPersistence: "encrypted",
+        allowAutoFallback: true,
       },
     };
   }
@@ -220,8 +230,34 @@ class SettingsManager {
       apiKeys: { ...defaults.apiKeys, ...(parsed?.apiKeys || {}) },
       customEndpoints: { ...defaults.customEndpoints, ...(parsed?.customEndpoints || {}) },
       providerModels: { ...defaults.providerModels, ...(parsed?.providerModels || {}) },
+      tierOverrides: { ...defaults.tierOverrides, ...(parsed?.tierOverrides || {}) },
       preferences: { ...defaults.preferences, ...(parsed?.preferences || {}) },
     };
+  }
+
+  /**
+   * Immediately removes persisted settings and WebCrypto key material from localStorage
+   * while preserving active keys in JS memory for the current tab session only.
+   * @returns {Object} Current in-memory cached settings
+   */
+  static clearPersistedKeys() {
+    this._cryptoKey = null;
+    this._cryptoKeyPromise = null;
+    if (this._cachedSettings) {
+      this._cachedSettings.preferences = {
+        ...(this._cachedSettings.preferences || {}),
+        keyPersistence: "memory",
+      };
+    }
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem(this.STORAGE_KEY);
+        localStorage.removeItem(this.CRYPTO_KEY_NAME);
+      }
+    } catch (err) {
+      console.warn("[SettingsManager] Failed removing persisted keys:", err);
+    }
+    return this.getCached();
   }
 
   /**
@@ -231,6 +267,10 @@ class SettingsManager {
    */
   static async load() {
     try {
+      if (this._cachedSettings?.preferences?.keyPersistence === "memory") {
+        return JSON.parse(JSON.stringify(this._cachedSettings));
+      }
+
       if (typeof localStorage === "undefined") {
         this._cachedSettings = this.getDefaults();
         return this.getDefaults();
@@ -246,7 +286,7 @@ class SettingsManager {
         const decrypted = await this._decrypt(raw.slice(4));
         const merged = decrypted ? this._merge(decrypted) : this.getDefaults();
         this._cachedSettings = merged;
-        return merged;
+        return JSON.parse(JSON.stringify(merged));
       }
 
       // Legacy plaintext migration path: parse, merge, and save encrypted
@@ -254,7 +294,7 @@ class SettingsManager {
       const merged = this._merge(legacy);
       this._cachedSettings = merged;
       await this.save(merged);
-      return merged;
+      return JSON.parse(JSON.stringify(merged));
     } catch (err) {
       console.warn("[SettingsManager] Failed to load settings from storage; returning defaults:", err);
       this._cachedSettings = this.getDefaults();
@@ -263,14 +303,19 @@ class SettingsManager {
   }
 
   /**
-   * Encrypts and writes settings object to localStorage.
+   * Encrypts and writes settings object to localStorage (or wipes persisted keys in memory-only mode).
    * @param {Object} settings 
-   * @returns {Promise<Object>} The persisted settings object
+   * @returns {Promise<Object>} The active settings object
    */
   static async save(settings) {
     try {
       const merged = this._merge(settings);
-      this._cachedSettings = merged;
+      this._cachedSettings = JSON.parse(JSON.stringify(merged));
+
+      if (merged.preferences?.keyPersistence === "memory") {
+        this.clearPersistedKeys();
+        return merged;
+      }
 
       if (typeof localStorage === "undefined") return merged;
 
@@ -285,6 +330,25 @@ class SettingsManager {
       console.error("[SettingsManager] Failed to save settings to storage:", err);
       return this._merge(settings);
     }
+  }
+
+  /**
+   * Resets all settings back to canonical defaults and removes saved disk entry + key material.
+   */
+  static async resetAll() {
+    const defaults = this.getDefaults();
+    this._cryptoKey = null;
+    this._cryptoKeyPromise = null;
+    this._cachedSettings = JSON.parse(JSON.stringify(defaults));
+    try {
+      if (typeof localStorage !== "undefined") {
+        localStorage.removeItem(this.STORAGE_KEY);
+        localStorage.removeItem(this.CRYPTO_KEY_NAME);
+      }
+    } catch (err) {
+      console.warn("[SettingsManager] Failed clearing storage:", err);
+    }
+    return defaults;
   }
 
   /**
@@ -321,26 +385,42 @@ class SettingsManager {
     }
 
     const providerModels = settings.providerModels || {};
+    const tierOverrides = settings.tierOverrides || {};
     if (providerModels.custom?.trim()) {
       headers["X-Custom-Model"] = providerModels.custom.trim();
     }
-    if (providerModels.geminiTier1?.trim()) {
-      headers["X-Gemini-Tier1-Model"] = providerModels.geminiTier1.trim();
+
+    const tier1Model = (tierOverrides.tier_1 || "").trim() || (providerModels.geminiTier1 || "").trim();
+    const tier2Model = (tierOverrides.tier_2 || "").trim() || (providerModels.groqTier2 || "").trim();
+    const tier3Model = (tierOverrides.tier_3 || "").trim() || (providerModels.geminiTier3 || "").trim();
+    const tier4Model = (tierOverrides.tier_4 || "").trim() || (providerModels.groqTier4 || "").trim();
+    const tier5Model = (tierOverrides.tier_5 || "").trim() || (providerModels.groqTier5 || "").trim();
+    const tier6Model = (tierOverrides.tier_6 || "").trim() || (providerModels.geminiTier6 || "").trim();
+
+    if (tier1Model) headers["X-Gemini-Tier1-Model"] = tier1Model;
+    if (tier2Model) headers["X-Groq-Tier2-Model"] = tier2Model;
+    if (tier3Model) headers["X-Gemini-Tier3-Model"] = tier3Model;
+    if (tier4Model) headers["X-Groq-Tier4-Model"] = tier4Model;
+    if (tier5Model) headers["X-Groq-Tier5-Model"] = tier5Model;
+    if (tier6Model) headers["X-Gemini-Tier6-Model"] = tier6Model;
+
+    if (tierOverrides.tier_1?.trim()) {
+      headers["X-Fast-Model"] = tierOverrides.tier_1.trim();
+      headers["X-Tier1-Override"] = tierOverrides.tier_1.trim();
     }
-    if (providerModels.groqTier2?.trim()) {
-      headers["X-Groq-Tier2-Model"] = providerModels.groqTier2.trim();
+    if (tierOverrides.tier_2?.trim()) headers["X-Tier2-Override"] = tierOverrides.tier_2.trim();
+    if (tierOverrides.tier_3?.trim()) headers["X-Tier3-Override"] = tierOverrides.tier_3.trim();
+    if (tierOverrides.tier_4?.trim()) {
+      headers["X-Coding-Model"] = tierOverrides.tier_4.trim();
+      headers["X-Tier4-Override"] = tierOverrides.tier_4.trim();
     }
-    if (providerModels.geminiTier3?.trim()) {
-      headers["X-Gemini-Tier3-Model"] = providerModels.geminiTier3.trim();
+    if (tierOverrides.tier_5?.trim()) {
+      headers["X-Reasoning-Model"] = tierOverrides.tier_5.trim();
+      headers["X-Tier5-Override"] = tierOverrides.tier_5.trim();
     }
-    if (providerModels.groqTier4?.trim()) {
-      headers["X-Groq-Tier4-Model"] = providerModels.groqTier4.trim();
-    }
-    if (providerModels.groqTier5?.trim()) {
-      headers["X-Groq-Tier5-Model"] = providerModels.groqTier5.trim();
-    }
-    if (providerModels.geminiTier6?.trim()) {
-      headers["X-Gemini-Tier6-Model"] = providerModels.geminiTier6.trim();
+    if (tierOverrides.tier_6?.trim()) {
+      headers["X-Powerful-Model"] = tierOverrides.tier_6.trim();
+      headers["X-Tier6-Override"] = tierOverrides.tier_6.trim();
     }
 
     return headers;
@@ -408,16 +488,6 @@ async function apiFetch(url, options = {}) {
   }
 
   return fetch(url, { ...options, headers: mergedHeaders });
-}
-
-// Global browser window attachment for non-bundled scripts / vanilla script tags
-if (typeof window !== "undefined") {
-  window.SettingsManager = SettingsManager;
-  window.apiFetch = apiFetch;
-}
-if (typeof globalThis !== "undefined") {
-  globalThis.SettingsManager = SettingsManager;
-  globalThis.apiFetch = apiFetch;
 }
 
 export { SettingsManager, apiFetch };

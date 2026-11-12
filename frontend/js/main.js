@@ -1,511 +1,540 @@
 /**
- * ============================================================================
- * Smart LLM Switcher — Master Application Orchestrator & Bootstrap
- * Chunk 13: Core Application Lifecycle, View Routing, and Reactive Event Bus
- * 
- * Implements Apple HIG & Claude Design Standards:
- * - OLED True Black (#000000) canvas & translucent liquid glass surfaces
- * - Fluid view transitions with critically damped spring timing
- * - Zero-latency pointer-down tactile feedback
- * - Tabular monospace numeric telemetry alignment
- * - Resilient Server-Sent Events (SSE) streaming with seamless unary fallback
- * ============================================================================
+ * @file main.js
+ * @description Application Entry Point & Cross-View Coordinator.
+ * Clean ES module graph with zero global `window.*` pollution.
  */
 
-import { SettingsManager, apiFetch } from "./storage.js";
-import {
-  $,
-  $$,
-  escapeHtml,
-  formatMarkdown,
-  _renderMathInElement,
-  smoothScrollToBottom,
-  setupCodeCopyHandler,
-  showToast,
-} from "./utils.js";
+import { $, $$, formatTierBadge, humanizeError, normalizeTierKey, showToast } from "./utils.js";
+import { AppStore, onAppEvent, subscribeStore } from "./store.js";
+import { SettingsManager } from "./storage.js";
+import { fetchHealth } from "./api.js";
 import { SessionManager } from "./session.js";
 import { executeStreamingChat } from "./stream.js";
+import { setupCommandPalette } from "./components/command-palette.js";
 import {
-  setupSidebarControls,
-  renderSidebarSessions,
-  promptRenameSession,
-  setupKeyboardShortcuts,
-} from "./sidebar.js";
+  resetPipelineRibbon,
+  setupRibbonToggle,
+  updatePipelineAnalyzerResult,
+  updatePipelineDone,
+  updatePipelineRouting,
+  updatePipelineToAnalyzing,
+} from "./topology.js";
 import {
-  renderActiveSessionMessages,
-  appendUserMessageToUI,
-  createStreamingPlaceholder,
-  appendAssistantResponseToUI,
-} from "./chat.js?v=4.2";
-import {
-  setupComposer,
-  updateStrategyBadge,
-  updateContextCounter,
-  setStreamingState,
-  isStreamingActive,
-  autoResizeComposerInput,
-  resetComposerInput,
-  setComposerValue,
-  focusComposer,
   getComposerQuery,
   getComposerStrategy,
-  stopGeneration,
+  hideRoutePreview,
+  renderComposerModePills,
+  resetComposerInput,
+  setComposerValue,
+  setStreamingState,
+  setupComposer,
+  triggerImmediateRoutePreview,
+  updateContextCounter,
+  updateStrategyBadge,
 } from "./composer.js";
 import {
+  appendErrorRecoveryCard,
+  appendUserMessageToUI,
+  buildAssistantCardElement,
+  configureChatCallbacks,
+  createStreamingPlaceholder,
+  getTurnMeta,
+  refreshWelcomeDemoBanner,
+  renderActiveSessionMessages,
+  setupChatInteractions,
+} from "./chat.js";
+import {
+  renderSessionList,
+  setupSidebarControls,
+  updateActiveSessionHeader,
+} from "./sidebar.js";
+import {
+  checkProviderHealth,
+  loadRegistryModels,
+  setupModelRegistryView,
+} from "./registry.js";
+import {
   loadDashboardStats,
-  renderBarChart,
-  renderHistoryTable,
+  setupDashboardView,
   startDashboardAutoRefresh,
   stopDashboardAutoRefresh,
 } from "./dashboard.js";
 import {
+  loadBenchmarkMatrix,
   setupBenchmarkView,
-  runBenchmarkSuite,
-  updateBenchmarkSummaryCards,
-  renderBenchmarkMatrix,
 } from "./benchmark.js";
 import {
-  setupModelRegistryView,
-  loadRegistryModels,
-  renderRegistryTable,
-  renderTierGuidelines,
-  updateRegistrySummaryMetrics,
-} from "./registry.js";
-import {
-  setupRibbonToggle,
-  resetPipelineRibbon,
-  updatePipelineToAnalyzing,
-  updatePipelineAnalyzerResult,
-  updatePipelineRouting,
-  updatePipelineDone,
-  Topology,
-} from "./topology.js?v=4.2";
-import {
-  setupSettingsModal,
-  populateSettingsForm,
-  setupInspectorModal,
   openInspectorModal,
+  openSettingsModal,
+  setupInspectorModal,
+  setupSettingsModal,
 } from "./modals.js";
 
-/* --------------------------------------------------------------------------
- * Global Application State
- * -------------------------------------------------------------------------- */
 let sessionManager = null;
-let currentAbortController = null;
-let activeView = "chat";
+let activeAbortController = null;
+let _srTimer = null;
+let _lastSrTime = 0;
 
-/**
- * Main View Switcher
- * Transitions active panel with fluid fade and coordinates lifecycle hooks.
- * 
- * @param {string} viewName - "chat" | "registry" | "dashboard" | "benchmark"
- */
+function announceSr(text) {
+  const el = $("sr-status");
+  if (!el || !text) return;
+  const now = Date.now();
+  const delay = Math.max(0, 250 - (now - _lastSrTime));
+  clearTimeout(_srTimer);
+  _srTimer = setTimeout(() => {
+    _lastSrTime = Date.now();
+    el.textContent = text;
+  }, delay);
+}
+
+export function applyTheme(theme) {
+  const clean = theme === "light" ? "light" : "dark";
+  AppStore.theme = clean;
+  document.documentElement.setAttribute("data-theme", clean);
+
+  const sidebarText = $("theme-text");
+  if (sidebarText) sidebarText.textContent = clean === "light" ? "Switch to Dark" : "Switch to Light";
+  const headerBtn = $("header-theme-btn");
+  if (headerBtn) headerBtn.textContent = clean === "light" ? "Dark" : "Light";
+}
+
+export async function toggleTheme() {
+  const next = AppStore.theme === "light" ? "dark" : "light";
+  applyTheme(next);
+  try {
+    const settings = await SettingsManager.load();
+    settings.preferences = { ...(settings.preferences || {}), theme: next };
+    await SettingsManager.save(settings);
+  } catch {
+    // Non-fatal storage issue
+  }
+}
+
 export function switchView(viewName) {
-  const normalized = (viewName || "chat").toLowerCase().trim();
-  activeView = normalized;
+  const valid = ["chat", "registry", "dashboard", "benchmark"].includes(viewName) ? viewName : "chat";
+  AppStore.activeView = valid;
 
-  // Deactivate all panels & navigation buttons
-  $$(".view-panel").forEach((p) => p.classList.remove("active"));
-  $$(".sidebar-nav-item").forEach((i) => i.classList.remove("active"));
-  $$(".nav-btn").forEach((b) => b.classList.remove("active"));
+  $$(".view-panel").forEach((panel) => {
+    panel.classList.toggle("active", panel.id === `view-${valid}`);
+  });
+  $$(".sidebar-nav-item[data-view]").forEach((btn) => {
+    btn.classList.toggle("active", btn.getAttribute("data-view") === valid);
+  });
 
-  // Activate target panel & button
-  const targetPanel = $(`view-${normalized}`);
-  const targetNavBtn = $(`nav-${normalized}-btn`);
-  const targetSidebarBtn = $(`sidebar-nav-${normalized}`);
-
-  if (targetPanel) targetPanel.classList.add("active");
-  if (targetNavBtn) targetNavBtn.classList.add("active");
-  if (targetSidebarBtn) targetSidebarBtn.classList.add("active");
-
-  // View-specific lifecycle hooks
-  if (normalized === "dashboard") {
+  if (valid === "registry") {
+    loadRegistryModels();
+    checkProviderHealth();
+  }
+  if (valid === "dashboard") {
     loadDashboardStats();
     startDashboardAutoRefresh();
   } else {
     stopDashboardAutoRefresh();
   }
-
-  if (normalized === "registry") {
-    loadRegistryModels();
+  if (valid === "benchmark") {
+    loadBenchmarkMatrix();
   }
-
-  if (normalized === "chat") {
-    focusComposer();
-    const chatContainer = $("chat-messages") || $("chat-container");
-    if (chatContainer) smoothScrollToBottom(chatContainer);
-  }
-
-  // Dismiss mobile drawer if open
-  if (window.innerWidth <= 768) {
-    $("sidebar")?.classList.remove("mobile-open");
-    $("sidebar-backdrop")?.classList.remove("active");
-  }
+  announceSr(`Switched to ${valid} view`);
 }
 
-/**
- * Synchronizes header and sidebar navigation controls.
- */
-function setupCanvasNavigation() {
-  // Sidebar navigation items
-  $$(".sidebar-nav-item").forEach((item) => {
-    item.addEventListener("click", () => {
-      const view = item.dataset.view;
-      if (view) switchView(view);
-    });
-  });
-
-  // Topbar navigation buttons
-  $$(".nav-btn[data-view]").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const view = btn.dataset.view;
-      if (view) switchView(view);
-    });
-  });
-}
-
-/**
- * Updates optical theme iconography and meta tags.
- * 
- * @param {string} theme - "dark" | "light"
- */
-function updateThemeIcon(theme) {
-  const icon = $("theme-icon");
-  const text = $("theme-text");
-  if (theme === "dark") {
-    if (icon) icon.innerHTML = "<svg class='icon-sym' aria-hidden='true'><use href='#i-moon'/></svg>";
-    if (text) text.textContent = "Dark Mode";
-  } else {
-    if (icon) icon.innerHTML = "<svg class='icon-sym' aria-hidden='true'><use href='#i-sun'/></svg>";
-    if (text) text.textContent = "Light Mode";
-  }
-}
-
-/**
- * Toggles Dark / Light visual theme and persists user preference.
- */
-export async function toggleTheme() {
-  const current = document.documentElement.getAttribute("data-theme") || "dark";
-  const next = current === "dark" ? "light" : "dark";
-  document.documentElement.setAttribute("data-theme", next);
-  updateThemeIcon(next);
-
+export async function checkEngineHealth() {
+  const dot = $("engine-status-dot");
+  const text = $("engine-status-text");
+  const sideDot = $("sidebar-provider-dot");
   try {
-    const settings = await SettingsManager.load();
-    settings.preferences = settings.preferences || {};
-    settings.preferences.theme = next;
-    await SettingsManager.save(settings);
-  } catch (err) {
-    console.warn("[main.js] Failed to persist theme preference:", err);
+    const data = await fetchHealth();
+    const ok = Boolean(data && (data.status === "ok" || data.status === "healthy") && data.healthy !== false);
+    const anyConnectedProvider = Object.values(data?.providers || {}).some(Boolean);
+    const cachedSettings = SettingsManager.getCached();
+    const hasAnyUserKey = Object.values(cachedSettings?.apiKeys || {}).some((k) => Boolean(String(k || "").trim()));
+    AppStore.isDemoMode = data?.mode === "demo" || (!anyConnectedProvider && !hasAnyUserKey);
+    AppStore.engineOnline = ok;
+    if (dot) dot.className = `status-dot ${ok ? "ok" : "warn"}`;
+    if (sideDot) sideDot.className = `status-dot ${ok ? "ok" : "warn"}`;
+    if (text) text.textContent = !ok ? "Degraded" : (AppStore.isDemoMode ? "Demo mode" : "Live ready");
+    refreshWelcomeDemoBanner();
+    return data;
+  } catch {
+    AppStore.engineOnline = false;
+    AppStore.isDemoMode = true;
+    if (dot) dot.className = "status-dot err";
+    if (sideDot) sideDot.className = "status-dot err";
+    if (text) text.textContent = "Offline";
+    refreshWelcomeDemoBanner();
+    return null;
   }
 }
 
-/**
- * Loads stored user settings and applies theme and default routing strategy.
- */
-async function applyStoredPreferences() {
-  try {
-    const settings = await SettingsManager.load();
-    const theme = settings.preferences?.theme || "dark";
-    document.documentElement.setAttribute("data-theme", theme);
-    updateThemeIcon(theme);
-
-    const strat = settings.preferences?.strategy || "balanced";
-    const stratSelect = $("strategy-select");
-    if (stratSelect) stratSelect.value = strat;
-    updateStrategyBadge(strat);
-  } catch (err) {
-    console.warn("[main.js] Error applying preferences:", err);
-  }
-}
-
-/**
- * Checks router engine connectivity and updates header status pill.
- */
-async function checkEngineHealth() {
-  try {
-    const resp = await apiFetch("/health");
-    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
-
-    const data = await resp.json();
-    const mode = data.mode || "demo";
-
-    const text = $("engine-status-text");
-    const dot = $("sidebar-provider-dot");
-
-    if (mode === "real") {
-      if (text) text.textContent = "Router Online · Real API";
-      if (dot) dot.className = "status-dot-indicator";
-    } else {
-      if (text) text.textContent = "Router Online · Demo Mode";
-      if (dot) dot.className = "status-dot-indicator warning";
-    }
-  } catch (err) {
-    const text = $("engine-status-text");
-    const dot = $("sidebar-provider-dot");
-    if (text) text.textContent = "Router Offline";
-    if (dot) dot.className = "status-dot-indicator error";
-  }
-}
-
-/**
- * Coordinates chat submission, real-time SSE streaming, and pipeline HUD updates.
- */
-async function handleChatSubmission(queryText, strategyOverride) {
-  if (!queryText || !queryText.trim()) return;
-  if (isStreamingActive()) {
-    showToast("Generation already in progress", "info");
-    return;
-  }
-
-  const query = queryText.trim();
-  const strategy = strategyOverride || getComposerStrategy() || "balanced";
-
-  // Reset composer input & auto-resize
-  resetComposerInput();
-
-  // Create new session if none is active
-  if (!sessionManager.getActiveSession()) {
-    sessionManager.createSession(query.slice(0, 32), true);
-  }
-
-  // 1. Append user message to UI and session store
-  appendUserMessageToUI(query, true);
-  sessionManager.addMessage("user", query);
-  renderSidebarSessions();
-
-  // 2. Prepare streaming state & AbortController
-  setStreamingState(true);
-  currentAbortController = new AbortController();
-  const signal = currentAbortController.signal;
-
-  // 3. Reset & prime pipeline ribbon
+function syncSessionUi() {
+  const active = sessionManager.getActive();
+  AppStore.activeSessionId = active?.id || null;
+  updateActiveSessionHeader(active);
+  renderSessionList();
+  renderActiveSessionMessages(active);
+  const turnCount = Math.floor((active?.messages?.length || 0) / 2);
+  updateContextCounter(turnCount);
   resetPipelineRibbon();
-  updatePipelineToAnalyzing();
+}
 
-  // 4. Create assistant placeholder in DOM
-  const placeholder = createStreamingPlaceholder(query);
-  const messageCard = placeholder.element;
-  const contentBody = placeholder.contentBody;
-  const thinkingExpander = placeholder.thinkingExpander;
-  const thinkingContent = placeholder.thinkingContent;
-  const hudPill = placeholder.hudPill;
+export function handleStopGeneration() {
+  if (activeAbortController) {
+    activeAbortController.abort();
+    activeAbortController = null;
+  }
+  setStreamingState(false);
+}
 
-  let accumulatedContent = "";
-  let accumulatedReasoning = "";
-  let routingMetadata = {};
+export async function handleChatSubmission(queryArg = null, strategyArg = null, retryTarget = null) {
+  const query = (queryArg ?? getComposerQuery()).trim();
+  if (!query || AppStore.isStreaming) return;
 
-  // 5. Build request payload from conversation history (excluding the current query just appended)
-  const activeSession = sessionManager.getActiveSession();
-  const allMessages = activeSession?.messages || [];
-  const historyMessages = allMessages.length > 0 && allMessages[allMessages.length - 1].content === query
-    ? allMessages.slice(0, -1)
-    : allMessages;
-  const messagesPayload = historyMessages.map((m) => ({
-    role: m.role,
-    content: m.content,
-  }));
+  const strategy = strategyArg || getComposerStrategy() || "balanced";
+  const active = sessionManager.getActive() || sessionManager.createSession();
+
+  const isRetry = Boolean(
+    retryTarget &&
+    Number.isInteger(retryTarget.msgIndex) &&
+    retryTarget.msgIndex >= 0 &&
+    retryTarget.msgIndex < (active.messages?.length || 0)
+  );
+
+  const lastModelId = sessionManager.getLastModelId();
+  const priorMessages = isRetry ? active.messages.slice(0, retryTarget.msgIndex) : (active.messages || []);
+  const prevAssistantMsg = [...priorMessages].reverse().find((m) => m.role === "assistant");
+  const prevMeta = prevAssistantMsg ? getTurnMeta(prevAssistantMsg) : null;
+
+  const history = isRetry
+    ? active.messages
+        .slice(0, Math.max(0, retryTarget.msgIndex - 1))
+        .slice(-10)
+        .map((m) => ({ role: m.role, content: m.content || "" }))
+    : sessionManager.getRecentHistoryForAPI(10);
+
+  let replaceEl = null;
+  if (isRetry) {
+    replaceEl = document.querySelector(`#chat-messages .assistant-turn-wrap[data-msg-index="${retryTarget.msgIndex}"]`);
+  } else {
+    const userIdx = active.messages.length;
+    sessionManager.addMessage("user", query);
+    appendUserMessageToUI(query, userIdx);
+    renderSessionList();
+    updateActiveSessionHeader(sessionManager.getActive());
+    resetComposerInput();
+  }
+  hideRoutePreview();
+
+  setStreamingState(true);
+  updatePipelineToAnalyzing(query);
+  const streamCard = createStreamingPlaceholder(prevMeta, { replaceEl });
+
+  activeAbortController = new AbortController();
 
   const payload = {
     query,
+    history,
     strategy,
-    messages: messagesPayload,
+    deadline_ms: AppStore.deadlineMs || undefined,
+    max_budget_usd: AppStore.maxBudgetUsd || undefined,
+    session_last_model_id: lastModelId || undefined,
   };
 
+  let finalizedData = null;
+
   try {
-    await executeStreamingChat(
-      payload,
-      signal,
-      // onAnalyzer
-      (analyzerInfo) => {
-        updatePipelineAnalyzerResult(analyzerInfo);
-        if (typeof placeholder.updateAnalyzer === "function") {
-          placeholder.updateAnalyzer(analyzerInfo);
-        }
+    await executeStreamingChat(payload, {
+      signal: activeAbortController.signal,
+      onAnalyzer(info) {
+        updatePipelineAnalyzerResult(info);
+        streamCard?.setAnalyzer(info);
       },
-      // onRouting
-      (routeData) => {
-        routingMetadata = routeData || {};
-        updatePipelineRouting(routeData);
-        if (typeof placeholder.updateRouting === "function") {
-          placeholder.updateRouting(routeData);
-        }
-
-        // Update inline HUD pill if present
-        if (hudPill && routeData.selected_tier) {
-          hudPill.textContent = routeData.selected_tier.toUpperCase();
-          hudPill.className = `tier-badge-pill tier-${routeData.selected_tier}`;
-        }
-      },
-      // onReasoningDelta
-      (reasoningChunk) => {
-        accumulatedReasoning += reasoningChunk;
-        if (typeof placeholder.appendReasoningDelta === "function") {
-          placeholder.appendReasoningDelta(accumulatedReasoning);
-        } else if (thinkingExpander && thinkingContent) {
-          thinkingExpander.classList.remove("hidden");
-          thinkingContent.textContent = accumulatedReasoning;
-        }
-      },
-      // onDelta
-      (deltaChunk) => {
-        accumulatedContent += deltaChunk;
-        if (typeof placeholder.appendDelta === "function") {
-          placeholder.appendDelta(accumulatedContent);
-        } else if (contentBody) {
-          contentBody.innerHTML = formatMarkdown(accumulatedContent);
-          _renderMathInElement(contentBody);
-        }
-        const chatContainer = $("chat-container") || $("chat-messages");
-        if (chatContainer) smoothScrollToBottom(chatContainer);
-      },
-      // onDone
-      (doneData) => {
-        updatePipelineDone(doneData);
-        setStreamingState(false);
-        currentAbortController = null;
-
-        if (typeof placeholder.finalize === "function") {
-          placeholder.finalize(doneData || routingMetadata);
-        }
-
-        // Persist completed response in session
-        const assistantMessage = {
-          role: "assistant",
-          content: accumulatedContent,
-          reasoning: accumulatedReasoning,
-          telemetry: doneData || routingMetadata,
-          timestamp: new Date().toISOString(),
+      onRouting(data) {
+        const normalized = {
+          ...(data || {}),
+          selected_model: data?.target_model || data?.selected_model || data?.model || "",
+          model_name: data?.target_name || data?.model_name || "",
+          tier: data?.target_tier || data?.tier || "",
+          switch_reason: data?.reason || data?.switch_reason || "",
         };
-        sessionManager.addMessage(
-          "assistant",
-          accumulatedContent,
-          doneData || routingMetadata
-        );
+        updatePipelineRouting(normalized);
+        streamCard?.setRouting(normalized);
 
-        // Update active session header & sidebar snippet
-        renderSidebarSessions();
-        updateContextCounter();
-      },
-      // onError
-      (errorMessage) => {
-        setStreamingState(false);
-        currentAbortController = null;
-        if (typeof placeholder.showError === "function") {
-          placeholder.showError(errorMessage);
-        } else if (contentBody) {
-          contentBody.innerHTML = `<div class="error-banner"><p>Error: ${escapeHtml(errorMessage)}</p></div>`;
+        const currTierKey = normalizeTierKey(normalized.tier || normalized.selected_model);
+        if (prevMeta?.tierKey && currTierKey && prevMeta.tierKey !== currTierKey) {
+          announceSr(`Switched from ${formatTierBadge(prevMeta.tierKey)} to ${formatTierBadge(currTierKey)}`);
         }
-        showToast(errorMessage, "error");
-      }
-    );
-  } catch (err) {
-    setStreamingState(false);
-    currentAbortController = null;
-    if (err.name === "AbortError" || signal.aborted) {
-      showToast("Generation cancelled", "info");
-      if (typeof placeholder.showStoppedState === "function") {
-        placeholder.showStoppedState(accumulatedContent);
-      } else if (contentBody) {
-        contentBody.innerHTML += `<p class="generation-aborted"><em>(Generation stopped by user)</em></p>`;
-      }
+      },
+      onReasoningDelta(delta) {
+        streamCard?.appendReasoning(delta);
+      },
+      onDelta(delta) {
+        streamCard?.appendAnswer(delta);
+      },
+      onDone(data) {
+        const hasRichFields = data && Object.keys(data).some((k) => k !== "done" && k !== "stream_completed");
+        if (hasRichFields) {
+          finalizedData = { ...(finalizedData || {}), ...data };
+        } else if (!finalizedData) {
+          finalizedData = data;
+        }
+      },
+      onError(errMsg) {
+        throw new Error(errMsg);
+      },
+    });
+
+    const acc = streamCard?.getAccumulated() || { answer: "", reasoning: "", reasoningMs: 0, routingMeta: null };
+    const finalPayload = {
+      ...(acc.routingMeta || {}),
+      ...(finalizedData || {}),
+    };
+    const finalText = finalizedData?.response || finalizedData?.answer || acc.answer || "";
+    const finalReasoning = acc.reasoning || "";
+    const finalReasoningMs = acc.reasoningMs || 0;
+
+    updatePipelineDone(finalPayload);
+
+    const comparePrevious = isRetry ? (retryTarget.compareSnapshot || undefined) : undefined;
+    let msgIdx;
+    let assistantMsg;
+
+    if (isRetry) {
+      msgIdx = retryTarget.msgIndex;
+      const updated = sessionManager.updateMessageAt(msgIdx, {
+        content: finalText,
+        reasoning: finalReasoning,
+        reasoningMs: finalReasoningMs,
+        comparePrevious,
+        compareViewMode: "side",
+        meta: {
+          ...finalPayload,
+          reasoning: finalReasoning,
+          reasoningMs: finalReasoningMs,
+          comparePrevious,
+        },
+      });
+      assistantMsg = updated || {
+        role: "assistant",
+        content: finalText,
+        reasoning: finalReasoning,
+        reasoningMs: finalReasoningMs,
+        meta: finalPayload,
+        comparePrevious,
+        compareViewMode: "side",
+      };
     } else {
-      console.error("[main.js] Chat execution failed:", err);
-      showToast(`Request failed: ${err.message}`, "error");
-      if (typeof placeholder.showError === "function") {
-        placeholder.showError(err.message);
-      } else if (contentBody) {
-        contentBody.innerHTML = `<div class="error-banner"><p>Execution Error: ${escapeHtml(err.message)}</p></div>`;
-      }
+      msgIdx = sessionManager.getActive().messages.length;
+      assistantMsg = {
+        role: "assistant",
+        content: finalText,
+        reasoning: finalReasoning,
+        reasoningMs: finalReasoningMs,
+        meta: finalPayload,
+      };
+      sessionManager.addMessage("assistant", finalText, {
+        ...finalPayload,
+        reasoning: finalReasoning,
+        reasoningMs: finalReasoningMs,
+      });
     }
-  }
-}
 
-/**
- * Stops generation if streaming is in progress.
- */
-function handleStopGeneration() {
-  if (currentAbortController) {
-    currentAbortController.abort();
-    currentAbortController = null;
+    streamCard?.finalize(assistantMsg, {
+      msgIndex: msgIdx,
+      prevMeta,
+      userPromptForTurn: query,
+    });
+
+    const activeNow = sessionManager.getActive();
+    updateContextCounter(Math.floor((activeNow?.messages?.length || 0) / 2));
+    renderSessionList();
+    announceSr("Response complete");
+  } catch (err) {
+    if (isRetry && retryTarget.prevMsg) {
+      const restored = buildAssistantCardElement(retryTarget.prevMsg, {
+        msgIndex: retryTarget.msgIndex,
+        prevMeta,
+        userPromptForTurn: query,
+      });
+      streamCard?.destroy(restored);
+    } else {
+      streamCard?.destroy();
+    }
+
+    if (err?.name === "AbortError") {
+      showToast("Generation stopped", "info");
+    } else {
+      announceSr(`Error: ${humanizeError(err).title}`);
+      appendErrorRecoveryCard(
+        err,
+        () => handleChatSubmission(query, strategy, retryTarget),
+        () => handleChatSubmission(query, "fastest", retryTarget)
+      );
+    }
+    resetPipelineRibbon();
+  } finally {
+    activeAbortController = null;
     setStreamingState(false);
   }
 }
 
-/**
- * Initializes the entire application upon DOM readiness.
- */
 export async function initApp() {
-  console.log("⚡ [Smart LLM Switcher] Initializing S-Tier Frontend Architecture...");
-
-  // 1. Initialize persistent managers
   sessionManager = new SessionManager();
-  window.sessionManager = sessionManager;
+  AppStore.activeSessionId = sessionManager.activeSessionId;
 
-  // 2. Load and apply stored preferences & visual theme
-  await applyStoredPreferences();
+  const settings = await SettingsManager.load();
+  const prefs = settings.preferences || {};
+  applyTheme(prefs.theme || "dark");
+  AppStore.strategy = prefs.strategy || "balanced";
+  AppStore.allowAutoFallback = prefs.allowAutoFallback !== false;
 
-  // 3. Initialize components & UI controllers
-  setupSidebarControls(
-    sessionManager,
-    () => {
-      // onNewChat
-      sessionManager.createSession("New Conversation", true);
-      renderSidebarSessions();
-      renderActiveSessionMessages();
-      switchView("chat");
-      focusComposer();
-    },
-    (sessionId) => {
-      // onSwitchSession
-      sessionManager.setActiveSession(sessionId);
-      renderSidebarSessions();
-      renderActiveSessionMessages();
-      switchView("chat");
-      updateContextCounter();
-    },
-    () => toggleTheme(),
-    () => {
-      // onOpenSettings
-      const modal = $("settings-modal");
-      if (modal) {
-        modal.classList.remove("hidden");
-        populateSettingsForm();
-      }
-    }
-  );
-
-  setupCanvasNavigation();
-  setupComposer(handleChatSubmission, handleStopGeneration);
   setupRibbonToggle();
-  setupCodeCopyHandler();
-  setupSettingsModal();
+  setupSettingsModal(
+    async () => {
+      await loadRegistryModels();
+      await checkProviderHealth();
+    },
+    checkEngineHealth
+  );
   setupInspectorModal();
-  setupBenchmarkView();
+
+  const commandPalette = setupCommandPalette({
+    sessionManager,
+    onSwitchView: switchView,
+    onSelectSession: (id) => {
+      if (sessionManager.switchSession(id)) {
+        switchView("chat");
+        syncSessionUi();
+      }
+    },
+    onNewChat: () => {
+      sessionManager.createSession("New Conversation", true);
+      switchView("chat");
+      syncSessionUi();
+    },
+    onToggleTheme: toggleTheme,
+    onSetStrategy: (strat) => {
+      AppStore.strategy = strat;
+      renderComposerModePills(strat);
+      updateStrategyBadge(strat);
+    },
+    onOpenSettings: () => openSettingsModal(),
+    onPreviewRoute: () => triggerImmediateRoutePreview(),
+  });
+
+  setupSidebarControls({
+    sessionManager,
+    onNewChat: () => {
+      sessionManager.createSession("New Conversation", true);
+      switchView("chat");
+      syncSessionUi();
+    },
+    onSwitchSession: () => {
+      switchView("chat");
+      syncSessionUi();
+    },
+    onToggleTheme: toggleTheme,
+    onOpenSettings: (triggerEl) => openSettingsModal(triggerEl),
+    onOpenPalette: () => commandPalette.open(),
+    onSwitchView: switchView,
+    onStopGeneration: handleStopGeneration,
+  });
+
+  $("header-theme-btn")?.addEventListener("click", toggleTheme);
+
+  configureChatCallbacks({
+    onSelectStarter: (prompt) => {
+      setComposerValue(prompt);
+      handleChatSubmission(prompt, getComposerStrategy());
+    },
+    onOpenSettings: (triggerEl) => openSettingsModal(triggerEl),
+    onOpenInspector: (reqId, triggerEl) => openInspectorModal(reqId, triggerEl),
+    onRetryPrompt: (prompt, strategy, prevMsg, msgIdx) => {
+      const prevMeta = prevMsg ? getTurnMeta(prevMsg) : null;
+      const compareSnapshot = prevMsg ? {
+        content: prevMsg.content || "",
+        reasoning: prevMsg.reasoning || prevMeta?.reasoning || "",
+        model: prevMeta?.selected_model || "",
+        tier: prevMeta?.tierKey || "",
+        cost: prevMeta?.total_cost_usd ?? prevMeta?.estimated_cost_usd ?? 0,
+        latencyMs: prevMeta?.total_latency_ms ?? prevMeta?.latency_ms ?? 0,
+      } : null;
+      if (Number.isInteger(msgIdx) && msgIdx >= 0) {
+        handleChatSubmission(prompt, strategy, { msgIndex: msgIdx, prevMsg, compareSnapshot });
+      } else {
+        handleChatSubmission(prompt, strategy);
+      }
+    },
+    onEditBranch: (msgIndex, editedPrompt) => {
+      sessionManager.branchFromMessage(msgIndex);
+      syncSessionUi();
+      handleChatSubmission(editedPrompt, getComposerStrategy());
+    },
+  });
+  setupChatInteractions(sessionManager);
+
+  setupComposer({
+    onSubmit: (q, strat) => handleChatSubmission(q, strat),
+    onStop: handleStopGeneration,
+    onStrategyChange: async (strat) => {
+      try {
+        const s = await SettingsManager.load();
+        s.preferences = { ...(s.preferences || {}), strategy: strat };
+        await SettingsManager.save(s);
+      } catch {}
+    },
+    onClearContext: () => {
+      sessionManager.createSession("New Conversation", true);
+      syncSessionUi();
+      showToast("Started fresh context window", "info");
+    },
+    onInspectPreview: (previewData, query) => {
+      openInspectorModal("preview", null, { ...previewData, query });
+    },
+    getLastModelId: () => sessionManager.getLastModelId(),
+    getHistory: () => sessionManager.getRecentHistoryForAPI(10),
+  });
+
   setupModelRegistryView();
-  setupKeyboardShortcuts();
+  setupDashboardView({
+    onInspectRequest: (id, triggerEl) => openInspectorModal(id, triggerEl),
+  });
+  setupBenchmarkView();
 
-  // 4. Initial rendering passes
-  renderSidebarSessions();
-  renderActiveSessionMessages();
-  checkEngineHealth();
-  updateContextCounter();
+  // Cross-view deep links
+  onAppEvent("navigate:registry", ({ tier, model } = {}) => {
+    AppStore.focusedTier = tier || null;
+    AppStore.focusedModelId = model || null;
+    switchView("registry");
+  });
 
-  // 5. Background data warmup
-  loadRegistryModels();
+  onAppEvent("composer:prefill", ({ prompt, newChat, newSession, strategy } = {}) => {
+    if (newChat || newSession) {
+      sessionManager.createSession("New Conversation", true);
+      syncSessionUi();
+    }
+    if (strategy) {
+      AppStore.strategy = strategy;
+      renderComposerModePills(strategy);
+      updateStrategyBadge(strategy);
+    }
+    switchView("chat");
+    if (prompt) setComposerValue(prompt);
+    triggerImmediateRoutePreview();
+  });
 
-  // 6. Global window fallback attachments
-  window.switchView = switchView;
-  window.toggleTheme = toggleTheme;
-  window.checkEngineHealth = checkEngineHealth;
-  window.openInspectorModal = openInspectorModal;
-
-  console.log("✓ [Smart LLM Switcher] S-Tier Frontend Architecture successfully mounted.");
+  // Initial hydration
+  syncSessionUi();
+  await checkEngineHealth();
+  await loadRegistryModels();
 }
 
-// Auto-boot if DOM is ready, or hook DOMContentLoaded
-if (document.readyState === "loading") {
-  document.addEventListener("DOMContentLoaded", initApp);
-} else {
-  initApp();
+if (typeof document !== "undefined") {
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", () => initApp());
+  } else {
+    initApp();
+  }
 }
+
+subscribeStore("theme", ({ value }) => {
+  document.documentElement.setAttribute("data-theme", value);
+});

@@ -1,430 +1,282 @@
 /**
- * Context-Aware Smart LLM Switcher — Research Benchmark Lab Module
- * Chunk 11: Modular Benchmark Controller & Evaluator Matrix Renderer
- *
- * Implements:
- * 1. Multi-domain comparative benchmark runner against:
- *    - Baseline 1: Uniform Tier 6 (Gemini 3.8 Flash)
- *    - Baseline 2: Static Rule-Based Routing
- *    - System: Context-Aware Smart LLM Switcher (LinUCB Bandit)
- * 2. Apple HIG 0-latency micro-interactions and loading state management.
- * 3. Tabular numeric formatting and high-density matrix visualization.
- * 4. Resilient cross-module integration with safe fallbacks and custom events.
+ * @file benchmark.js
+ * @description Benchmark Lab — Matrix hydration, simulated evaluation runner,
+ * workload filtering, CSV/JSON export, and prompt handoff to Chat.
  */
 
-"use strict";
+import { $, escapeHtml, formatLatency, formatMoney, formatTierBadge, normalizeTierKey, shortModelName, showToast } from "./utils.js";
+import { AppStore, emitAppEvent } from "./store.js";
+import { fetchBenchmarkMatrix, runBenchmark } from "./api.js";
+import { CANONICAL_FALLBACK_MODELS } from "./registry.js";
 
-/**
- * Fast DOM element lookup with fallback.
- * @param {string} id - Element ID.
- * @returns {HTMLElement|null}
- */
-const getElem = (id) => {
-  if (typeof window !== "undefined" && typeof window.$ === "function") {
-    return window.$(id);
-  }
-  if (typeof document !== "undefined") {
-    const cleanId = id.startsWith("#") ? id.slice(1) : id;
-    return document.getElementById(cleanId);
-  }
-  return null;
-};
+let _currentPreset = "all";
+let _lastItems = [];
 
-/**
- * HTML string escaping to prevent XSS in dynamic table rows.
- * @param {unknown} str - Input value.
- * @returns {string} Escaped string.
- */
-function safeEscape(str) {
-  if (typeof window !== "undefined" && typeof window.escapeHtml === "function") {
-    return window.escapeHtml(str);
+function filterByPreset(items, preset) {
+  if (!Array.isArray(items)) return [];
+  if (preset === "all") return items;
+  if (preset === "code") {
+    return items.filter((i) => /cod|sql|debug|tech|python|typescript|sort/i.test(`${i.task_type} ${i.query}`));
   }
-  if (str === null || str === undefined) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+  if (preset === "reasoning") {
+    return items.filter((i) => /reason|math|proof|prove|arch|complex|high|design|distributed|compare|raft|paxos/i.test(`${i.task_type} ${i.complexity} ${i.query}`));
+  }
+  if (preset === "budget") {
+    return items.filter((i) => /simple|low|general|factual|summary|fast|routine|capital|convert|http/i.test(`${i.task_type} ${i.complexity} ${i.query}`));
+  }
+  return items;
 }
 
-/**
- * Display toast notification via window.showToast or resilient fallback.
- * @param {string} message - Toast message.
- * @param {"info"|"success"|"error"|"warning"} [type="info"] - Variant.
- */
-function notifyToast(message, type = "info") {
-  if (typeof window !== "undefined" && typeof window.showToast === "function") {
-    window.showToast(message, type);
-    return;
+function lookupModelQuality(modelRef, fallbackTier = null) {
+  const catalog = [
+    ...(Array.isArray(AppStore.models) ? AppStore.models : []),
+    ...(Array.isArray(AppStore.benchmarkMatrix?.matrix) ? AppStore.benchmarkMatrix.matrix : []),
+    ...CANONICAL_FALLBACK_MODELS,
+  ];
+  const refShort = shortModelName(modelRef).toLowerCase();
+  const exact = catalog.find((m) =>
+    m.model_id === modelRef
+    || m.id === modelRef
+    || m.endpoint_model === modelRef
+    || m.name === modelRef
+    || shortModelName(m.endpoint_model || m.name || m.model_id || m.id).toLowerCase() === refShort
+  );
+  if (exact && (exact.quality_score != null || exact.quality != null)) {
+    return Number(exact.quality_score ?? exact.quality);
   }
-  console.log(`[Benchmark ${type.toUpperCase()}] ${message}`);
+  const tierKey = normalizeTierKey(fallbackTier || modelRef);
+  const byTier = catalog.find((m) => normalizeTierKey(m.tier) === tierKey && (m.quality_score != null || m.quality != null));
+  return byTier ? Number(byTier.quality_score ?? byTier.quality) : null;
 }
 
-/**
- * Authenticated API fetch helper with automatic provider headers.
- * @param {string} url - API Endpoint URL.
- * @param {RequestInit} [options={}] - Fetch configuration.
- * @returns {Promise<Response>}
- */
-async function executeApiFetch(url, options = {}) {
-  if (typeof window !== "undefined" && typeof window.apiFetch === "function") {
-    return window.apiFetch(url, options);
+function estimateQualityRetention(data) {
+  if (data?.quality_retention_percent != null) {
+    return Number(data.quality_retention_percent);
   }
-
-  let headers = { "Content-Type": "application/json" };
-  try {
-    if (typeof window !== "undefined" && window.SettingsManager && typeof window.SettingsManager.getHeaders === "function") {
-      const authHeaders = await window.SettingsManager.getHeaders();
-      headers = { ...headers, ...authHeaders };
-    }
-  } catch (err) {
-    console.warn("[Benchmark] Failed to load SettingsManager headers:", err);
-  }
-
-  const customHeaders = options.headers || {};
-  return fetch(url, { ...options, headers: { ...headers, ...customHeaders } });
-}
-
-/**
- * Formats a numeric USD value with precision for micro-costs.
- * @param {number|undefined|null} cost - Cost in USD.
- * @returns {string}
- */
-function formatCostUSD(cost) {
-  if (cost === null || cost === undefined || Number.isNaN(Number(cost))) {
-    return "$0.000000";
-  }
-  const num = Number(cost);
-  if (num === 0) return "$0.000000";
-  if (num < 0.01) return `$${num.toFixed(6)}`;
-  return `$${num.toFixed(4)}`;
-}
-
-/**
- * Formats latency value with millisecond unit.
- * @param {number|undefined|null} ms - Latency in milliseconds.
- * @returns {string}
- */
-function formatLatencyMs(ms) {
-  if (ms === null || ms === undefined || Number.isNaN(Number(ms))) {
-    return "0.0ms";
-  }
-  const num = Number(ms);
-  return `${num.toFixed(1)}ms`;
-}
-
-/**
- * Maps task_type string to semantic CSS class and label.
- * @param {string} taskType - Task domain string.
- * @returns {{ cssClass: string, label: string }}
- */
-function resolveDomainBadge(taskType) {
-  const norm = (taskType || "general").toLowerCase();
-  if (norm.includes("code") || norm.includes("program")) {
-    return { cssClass: "domain-coding", label: "CODING" };
-  }
-  if (norm.includes("reason") || norm.includes("logic") || norm.includes("math")) {
-    return { cssClass: "domain-reasoning", label: "REASONING" };
-  }
-  if (norm.includes("fact") || norm.includes("search") || norm.includes("qa")) {
-    return { cssClass: "domain-factual", label: "FACTUAL" };
-  }
-  if (norm.includes("plan") || norm.includes("strat")) {
-    return { cssClass: "domain-planning", label: "PLANNING" };
-  }
-  return { cssClass: "domain-general", label: (taskType || "GENERAL").toUpperCase() };
-}
-
-/**
- * State flag to prevent simultaneous overlapping runs.
- */
-let isBenchmarkRunning = false;
-
-/**
- * Executes the multi-domain benchmark evaluation suite against Baseline 1 & 2.
- * Toggles CTA button states, calls `/api/benchmark/run`, updates summary metrics,
- * and renders the evaluation matrix table.
- *
- * @param {Object} [options={}] - Optional configuration overrides.
- * @param {string[]} [options.queries] - Optional custom query list.
- * @param {boolean} [options.includeReasoning=true] - Include complex reasoning prompts.
- * @param {boolean} [options.includeCoding=true] - Include software engineering prompts.
- * @param {boolean} [options.includeFactual=true] - Include high-throughput factual prompts.
- * @returns {Promise<Object|null>} BenchmarkResult payload or null on failure.
- */
-async function runBenchmarkSuite(options = {}) {
-  if (isBenchmarkRunning) {
-    console.warn("[Benchmark] Benchmark execution already in progress.");
-    return null;
-  }
-
-  const runBtn = getElem("run-benchmark-btn");
-  let originalBtnHtml = "";
-
-  if (runBtn) {
-    originalBtnHtml = runBtn.innerHTML;
-    runBtn.disabled = true;
-    runBtn.classList.add("loading");
-    runBtn.setAttribute("aria-busy", "true");
-    runBtn.innerHTML = `
-      <span class="btn-loading-spinner" aria-hidden="true"></span>
-      <span>Running Multi-Domain Suite...</span>
-    `;
-  }
-
-  isBenchmarkRunning = true;
-
-  try {
-    const payload = {
-      queries: options.queries || undefined,
-      include_reasoning: options.includeReasoning !== false,
-      include_coding: options.includeCoding !== false,
-      include_factual: options.includeFactual !== false,
-    };
-
-    const resp = await executeApiFetch("/api/benchmark/run", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    });
-
-    const data = await resp.json();
-
-    if (!resp.ok) {
-      throw new Error(data.detail || `Benchmark failed with status ${resp.status}`);
-    }
-
-    // 1. Update Benchmark KPI Summary Cards
-    updateBenchmarkSummaryCards(data);
-
-    // 2. Render Comparative Evaluation Matrix Table
-    renderBenchmarkMatrix(data.items || []);
-
-    // 3. Notify user and dispatch completion event
-    notifyToast("Multi-domain benchmark completed successfully", "success");
-
-    if (typeof document !== "undefined") {
-      document.dispatchEvent(new CustomEvent("benchmark:completed", { detail: data }));
-    }
-
-    return data;
-  } catch (err) {
-    console.error("[Benchmark] Suite execution failed:", err);
-    notifyToast(err.message || "Failed to execute benchmark suite", "error");
-
-    const tbody = getElem("benchmark-tbody");
-    if (tbody && tbody.children.length <= 1) {
-      tbody.innerHTML = `
-        <tr class="bm-row-error">
-          <td colspan="7" class="empty-state">
-            <span class="bm-empty-icon">⚠️</span>
-            <strong style="color:#A1A1AA;">Benchmark execution failed</strong><br>
-            <span style="font-size:12px;color:var(--text-muted);">${safeEscape(err.message)}</span>
-          </td>
-        </tr>
-      `;
-    }
-    return null;
-  } finally {
-    isBenchmarkRunning = false;
-    if (runBtn) {
-      runBtn.disabled = false;
-      runBtn.classList.remove("loading");
-      runBtn.removeAttribute("aria-busy");
-      runBtn.innerHTML = originalBtnHtml || `
-        <span class="btn-play-icon" aria-hidden="true">▶</span>
-        <span>Run Multi-Domain Benchmark</span>
-      `;
+  const items = Array.isArray(data?.items) ? data.items : [];
+  if (!items.length) return null;
+  const ratios = [];
+  for (const item of items) {
+    const smartModel = item.smart_model || item.selected_model;
+    if (item.smart_error || !smartModel || /smart router \(error\)/i.test(String(smartModel))) continue;
+    const smartQ = lookupModelQuality(smartModel, item.tier || item.target_tier);
+    const baseQ = lookupModelQuality(item.baseline1_model, "tier_6") ?? 0.97;
+    if (smartQ != null && baseQ > 0) {
+      ratios.push(Math.min(100, (smartQ / baseQ) * 100));
     }
   }
+  if (!ratios.length) return null;
+  return ratios.reduce((a, b) => a + b, 0) / ratios.length;
 }
 
-/**
- * Updates KPI Summary Cards with aggregate cost savings and speedup metrics.
- * @param {Object} data - BenchmarkResult payload.
- */
-function updateBenchmarkSummaryCards(data) {
-  const cardsContainer = getElem("benchmark-summary-cards");
-  if (cardsContainer) {
-    cardsContainer.style.display = "grid";
+export function updateBenchmarkSummaryCards(data) {
+  if (!data) return;
+  const execMode = String(data.execution_mode || "demo").toLowerCase();
+  const totalQueries = Number(data.total_queries ?? data.items?.length ?? 0);
+  const qualityRetention = estimateQualityRetention(data);
+  const savingsPct = Number(data.overall_cost_savings_percent ?? data.savings_percent ?? 0);
+  const savedDollars = Number(data.total_cost_saved_usd ?? 0);
+  const speedupPct = Number(data.overall_speedup_percent ?? 0);
+  const smartCost = Number(data.smart_total_cost_usd ?? 0);
+  const baselineCost = Number(data.baseline1_total_cost_usd ?? 0);
+  const smartAvgLat = Number(data.smart_avg_latency_ms ?? 0);
+  const baseAvgLat = Number(data.baseline1_avg_latency_ms ?? 0);
+
+  if ($("bm-eval-mode")) {
+    $("bm-eval-mode").textContent = execMode === "real" ? "Live API" : "Simulated";
+  }
+  if ($("bm-eval-sub")) {
+    $("bm-eval-sub").textContent = `${totalQueries} ${totalQueries === 1 ? "scenario" : "scenarios"} · ${execMode === "real" ? "Real provider calls" : "Demo simulation"}`;
+  }
+  if ($("bm-quality-retention")) {
+    $("bm-quality-retention").textContent = qualityRetention !== null ? `${qualityRetention.toFixed(1)}%` : "—";
+  }
+  if ($("bm-quality-sub")) {
+    $("bm-quality-sub").textContent = qualityRetention !== null ? "Catalog score vs Tier 6" : "Comparative baseline unavailable";
+  }
+  if ($("bm-overall-savings")) $("bm-overall-savings").textContent = `${savingsPct.toFixed(1)}%`;
+  if ($("bm-saved-dollars")) {
+    $("bm-saved-dollars").textContent = `${formatMoney(savedDollars)} saved (${formatMoney(smartCost)} vs ${formatMoney(baselineCost)})`;
+  }
+  if ($("bm-overall-speedup")) {
+    if (smartAvgLat > 0 && baseAvgLat > 0) {
+      $("bm-overall-speedup").textContent = `${(baseAvgLat / smartAvgLat).toFixed(2)}x`;
+    } else {
+      $("bm-overall-speedup").textContent = speedupPct > 0 ? `+${speedupPct.toFixed(1)}%` : `${speedupPct.toFixed(1)}%`;
+    }
+  }
+  if ($("bm-speedup-sub")) {
+    $("bm-speedup-sub").textContent = smartAvgLat > 0 && baseAvgLat > 0
+      ? `${speedupPct >= 0 ? "+" : ""}${speedupPct.toFixed(1)}% (${Math.round(smartAvgLat)} vs ${Math.round(baseAvgLat)} ms)`
+      : "Average latency reduction";
+  }
+  if ($("bm-smart-cost")) $("bm-smart-cost").textContent = formatMoney(smartCost);
+  if ($("bm-baseline-cost")) $("bm-baseline-cost").textContent = formatMoney(baselineCost);
+  if ($("bm-preset-status")) {
+    $("bm-preset-status").textContent = execMode === "real" ? "Live provider evaluation" : "Simulated comparative evaluation";
   }
 
-  const overallSavingsElem = getElem("bm-overall-savings");
-  if (overallSavingsElem) {
-    const savingsPct = Number(data.overall_cost_savings_percent || 0).toFixed(1);
-    overallSavingsElem.textContent = `${savingsPct}%`;
-  }
-
-  const savedDollarsElem = getElem("bm-saved-dollars");
-  if (savedDollarsElem) {
-    const savedDollars = Number(data.total_cost_saved_usd || 0).toFixed(4);
-    savedDollarsElem.textContent = `$${savedDollars} saved vs Baseline 1`;
-  }
-
-  const overallSpeedupElem = getElem("bm-overall-speedup");
-  if (overallSpeedupElem) {
-    const speedupPct = Number(data.overall_speedup_percent || 0);
-    const sign = speedupPct > 0 ? "+" : "";
-    overallSpeedupElem.textContent = `${sign}${speedupPct.toFixed(1)}%`;
-  }
-
-  const smartCostElem = getElem("bm-smart-cost");
-  if (smartCostElem) {
-    const smartCost = Number(data.smart_total_cost_usd || 0).toFixed(4);
-    smartCostElem.textContent = `$${smartCost}`;
-  }
-
-  const baselineCostElem = getElem("bm-baseline-cost");
-  if (baselineCostElem) {
-    const b1Cost = Number(data.baseline1_total_cost_usd || 0).toFixed(4);
-    const b2Cost = data.baseline2_total_cost_usd != null ? ` · vs B2: $${Number(data.baseline2_total_cost_usd).toFixed(4)}` : "";
-    baselineCostElem.textContent = `vs Baseline 1: $${b1Cost}${b2Cost}`;
+  const takeaway = $("benchmark-takeaway");
+  if (takeaway) {
+    const qualPart = qualityRetention !== null ? ` at <strong>${qualityRetention.toFixed(1)}%</strong> estimated quality retention` : "";
+    takeaway.innerHTML = `Adaptive routing reduced cost by <strong>${savingsPct.toFixed(1)}%</strong> (${escapeHtml(formatMoney(savedDollars))})${qualPart} while keeping high-complexity queries on specialized tiers.`;
   }
 }
 
-/**
- * Renders evaluation rows into `#benchmark-tbody`.
- * @param {Array<Object>} items - List of BenchmarkComparisonItem items.
- */
-function renderBenchmarkMatrix(items) {
-  const tbody = getElem("benchmark-tbody");
+export function renderBenchmarkMatrix(items) {
+  const tbody = $("benchmark-tbody");
   if (!tbody) return;
+  _lastItems = Array.isArray(items) ? items : [];
+  const visible = filterByPreset(_lastItems, _currentPreset);
 
-  if (!Array.isArray(items) || items.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="7" class="empty-state">
-          <span class="bm-empty-icon">📊</span>
-          <span>No benchmark evaluation records returned from server.</span>
-        </td>
-      </tr>
-    `;
+  const csvBtn = $("export-bm-csv-btn");
+  const jsonBtn = $("export-bm-json-btn");
+  if (csvBtn) csvBtn.disabled = _lastItems.length === 0;
+  if (jsonBtn) jsonBtn.disabled = _lastItems.length === 0;
+
+  if (!visible.length) {
+    tbody.innerHTML = `<tr><td colspan="7" class="empty-cell">No benchmark rows match this preset. Click Run Suite or choose All Scenarios.</td></tr>`;
     return;
   }
 
-  tbody.innerHTML = items.map((item) => {
-    const { cssClass, label } = resolveDomainBadge(item.task_type);
-    const complexity = item.complexity || "moderate";
-
-    const b1Cost = formatCostUSD(item.baseline1_cost_usd);
-    const b1Lat = formatLatencyMs(item.baseline1_latency_ms);
-
-    const b2Cost = formatCostUSD(item.baseline2_cost_usd);
-    const b2Lat = formatLatencyMs(item.baseline2_latency_ms);
-
-    const smartCost = formatCostUSD(item.smart_cost_usd);
-    const smartLat = formatLatencyMs(item.smart_latency_ms);
-
-    const savingsNum = Number(item.smart_savings_percent || 0);
-    const speedupNum = Number(item.smart_speedup_percent || 0);
-
-    let savingsClass = "bm-savings-pill";
-    let savingsText = `+${savingsNum.toFixed(1)}%`;
-    if (savingsNum === 0) {
-      savingsClass = "bm-savings-pill neutral";
-      savingsText = "0.0%";
-    } else if (savingsNum < 0) {
-      savingsClass = "bm-savings-pill negative";
-      savingsText = `${savingsNum.toFixed(1)}%`;
-    }
-
-    let speedupClass = "bm-speedup-pill";
-    let speedupText = speedupNum > 0 ? `+${speedupNum.toFixed(1)}%` : `${speedupNum.toFixed(1)}%`;
-    if (speedupNum === 0) {
-      speedupClass = "bm-speedup-pill neutral";
-      speedupText = "0.0%";
-    } else if (speedupNum < 0) {
-      speedupClass = "bm-speedup-pill negative";
-    }
-
-    const dollarDelta = Math.max(0, (Number(item.baseline1_cost_usd || 0) - Number(item.smart_cost_usd || 0)));
-    const deltaSub = dollarDelta > 0
-      ? `<span class="bm-delta-cost" style="display:block;font-size:10.5px;color:var(--text-muted);margin-top:2px;font-variant-numeric:tabular-nums;">-$${dollarDelta < 0.01 ? dollarDelta.toFixed(6) : dollarDelta.toFixed(4)}</span>`
-      : "";
-
-    const hasError = Boolean(item.error);
+  tbody.innerHTML = visible.map((item) => {
+    const query = item.query || item.prompt || "";
+    const cat = item.task_type || item.category || "general";
+    const complexity = item.complexity || "medium";
+    const smartModel = item.smart_model || item.selected_model || "Adaptive Tier";
+    const tierKey = normalizeTierKey(item.tier || item.target_tier || smartModel);
+    const smartLat = formatLatency(item.smart_latency_ms ?? item.latency_ms);
+    const baseLat = formatLatency(item.baseline1_latency_ms ?? item.baseline_latency_ms);
+    const savedPct = Number(item.smart_savings_percent ?? item.savings_percent ?? 0);
 
     return `
-      <tr class="${hasError ? "bm-row-error" : ""}">
-        <td class="col-domain">
-          <span class="bm-domain-badge ${cssClass}">${safeEscape(label)}</span>
+      <tr>
+        <td><button type="button" class="bm-query-btn" data-try-query="${escapeHtml(query)}" title="Run this prompt in Chat">${escapeHtml(query)}</button></td>
+        <td><span class="badge">${escapeHtml(cat)}</span></td>
+        <td>${escapeHtml(complexity)}</td>
+        <td>
+          <span class="tier-pill" data-tier="${escapeHtml(tierKey)}">${escapeHtml(formatTierBadge(tierKey))}</span>
+          <span>${escapeHtml(shortModelName(smartModel))}</span>
         </td>
-        <td class="col-query">
-          <span class="bm-query-title">${safeEscape(item.query)}</span>
-          <span class="bm-complexity-badge">${safeEscape(complexity)}</span>
-          ${hasError ? `<span class="bm-domain-badge" style="color:#A1A1AA;margin-left:4px;">ERROR</span>` : ""}
-        </td>
-        <td class="col-b1">
-          <span class="bm-model-pill b1-model">${safeEscape(item.baseline1_model || "Tier 6 Gemini 3.8 Flash")}</span>
-          <span class="bm-submetric">${b1Cost} · ${b1Lat}</span>
-        </td>
-        <td class="col-b2">
-          <span class="bm-model-pill b2-model">${safeEscape(item.baseline2_model || "Static Routing")}</span>
-          <span class="bm-submetric">${b2Cost} · ${b2Lat}</span>
-        </td>
-        <td class="col-smart">
-          <span class="bm-model-pill smart-model">${safeEscape(item.smart_model || "Smart LLM Switcher")}</span>
-          <span class="bm-submetric">${smartCost} · ${smartLat}</span>
-        </td>
-        <td class="col-speedup">
-          <span class="${speedupClass}">${speedupText}</span>
-        </td>
-        <td class="col-savings">
-          <span class="${savingsClass}">${savingsText}</span>
-          ${deltaSub}
-        </td>
-      </tr>
-    `;
+        <td class="num">${escapeHtml(smartLat)}</td>
+        <td class="num">${escapeHtml(baseLat)}</td>
+        <td class="num text-ok">${savedPct >= 0 ? `+${savedPct.toFixed(1)}%` : `${savedPct.toFixed(1)}%`}</td>
+      </tr>`;
   }).join("");
 }
 
-/**
- * Initializes the Benchmark view by binding the execution CTA button.
- * Ensures idempotent listener attachment.
- */
-function setupBenchmarkView() {
-  const runBtn = getElem("run-benchmark-btn");
-  if (!runBtn) return;
-
-  // Prevent duplicate event listener registration
-  if (runBtn.dataset.benchmarkBound === "true") {
-    return;
+export async function loadBenchmarkMatrix() {
+  try {
+    const data = await fetchBenchmarkMatrix();
+    AppStore.benchmarkMatrix = data;
+    const computedItems = AppStore.benchmarkResults?.items;
+    if (Array.isArray(computedItems) && computedItems.length && !_lastItems.length) {
+      renderBenchmarkMatrix(computedItems);
+    }
+  } catch {
+    // Non-fatal if user hasn't run suite yet
   }
-  runBtn.dataset.benchmarkBound = "true";
+}
 
-  runBtn.addEventListener("click", (evt) => {
-    evt.preventDefault();
+const PRESET_QUERIES = {
+  all: [
+    "What does HTTP 304 Not Modified mean?",
+    "Write a Python binary search function with edge-case tests",
+    "Prove why comparison-based sorting requires at least O(n log n) comparisons",
+  ],
+  code: [
+    "Write a Python LRU cache using OrderedDict with O(1) operations",
+    "Write a SQL query to find duplicate email rows and keep the lowest id",
+    "Implement debouncing in vanilla JavaScript with TypeScript types",
+  ],
+  reasoning: [
+    "Prove why comparison-based sorting requires at least O(n log n) comparisons",
+    "Design a multi-region distributed rate limiter and analyze failure modes",
+    "Compare Raft and Paxos leader election under network partitions",
+  ],
+  budget: [
+    "What is the capital of France?",
+    "Convert 72 Fahrenheit to Celsius",
+    "What does HTTP 304 Not Modified mean?",
+  ],
+};
+
+export async function runBenchmarkSuite() {
+  const btn = $("run-benchmark-btn");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Running...";
+  }
+  try {
+    const queries = PRESET_QUERIES[_currentPreset] || PRESET_QUERIES.all;
+    const data = await runBenchmark({ queries });
+    AppStore.benchmarkResults = data;
+    updateBenchmarkSummaryCards(data);
+    renderBenchmarkMatrix(data?.items || data?.results || []);
+    showToast("Benchmark suite complete", "success");
+    return data;
+  } catch (err) {
+    showToast(err?.message || "Benchmark run failed", "error");
+    return null;
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Run Suite";
+    }
+  }
+}
+
+function downloadBlob(filename, content, mime) {
+  const blob = new Blob([content], { type: mime });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a");
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  URL.revokeObjectURL(url);
+}
+
+let _wired = false;
+export function setupBenchmarkView() {
+  if (_wired || typeof document === "undefined") return;
+  _wired = true;
+
+  $("run-benchmark-btn")?.addEventListener("click", (e) => {
+    e.preventDefault();
     runBenchmarkSuite();
   });
+
+  $("view-benchmark")?.addEventListener("click", (e) => {
+    const presetBtn = e.target.closest(".preset-pill[data-preset]");
+    if (presetBtn) {
+      _currentPreset = presetBtn.getAttribute("data-preset") || "all";
+      document.querySelectorAll(".preset-pill[data-preset]").forEach((p) => p.classList.remove("active"));
+      presetBtn.classList.add("active");
+      renderBenchmarkMatrix(_lastItems);
+      return;
+    }
+
+    const qBtn = e.target.closest("[data-try-query]");
+    if (qBtn) {
+      const prompt = qBtn.getAttribute("data-try-query");
+      if (prompt) emitAppEvent("composer:prefill", { prompt });
+    }
+  });
+
+  $("export-bm-json-btn")?.addEventListener("click", () => {
+    const payload = AppStore.benchmarkResults || { items: _lastItems };
+    downloadBlob("contextroute-benchmark.json", JSON.stringify(payload, null, 2), "application/json");
+    showToast("Exported benchmark JSON", "success");
+  });
+
+  $("export-bm-csv-btn")?.addEventListener("click", () => {
+    if (!_lastItems.length) return;
+    const cols = ["query", "task_type", "complexity", "smart_model", "smart_cost_usd", "smart_latency_ms", "baseline1_cost_usd", "baseline1_latency_ms", "smart_savings_percent"];
+    const escapeCsv = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
+    const lines = [cols.join(","), ..._lastItems.map((r) => cols.map((c) => escapeCsv(r[c])).join(","))];
+    downloadBlob("contextroute-benchmark.csv", lines.join("\n"), "text/csv;charset=utf-8");
+    showToast("Exported benchmark CSV", "success");
+  });
 }
-
-// Auto-bind on DOMContentLoaded if document is still parsing
-if (typeof document !== "undefined") {
-  if (document.readyState === "loading") {
-    document.addEventListener("DOMContentLoaded", () => setupBenchmarkView());
-  } else {
-    setupBenchmarkView();
-  }
-}
-
-// Universal browser window attachments
-if (typeof window !== "undefined") {
-  window.setupBenchmarkView = setupBenchmarkView;
-  window.runBenchmarkSuite = runBenchmarkSuite;
-  window.updateBenchmarkSummaryCards = updateBenchmarkSummaryCards;
-  window.renderBenchmarkMatrix = renderBenchmarkMatrix;
-}
-
-export {
-  setupBenchmarkView,
-  runBenchmarkSuite,
-  updateBenchmarkSummaryCards,
-  renderBenchmarkMatrix,
-};
-
-export default {
-  setupBenchmarkView,
-  runBenchmarkSuite,
-  updateBenchmarkSummaryCards,
-  renderBenchmarkMatrix,
-};

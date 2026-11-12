@@ -1,703 +1,182 @@
-/**
- * ============================================================================
- * S-Tier Model Registry & Architecture Tiers Stylesheet
- * Inspired by Linear, Apple Human Interface Guidelines & Claude Web
- *
- * Implements:
- * 1. Pure OLED Dark Canvas & Obsidian Summary KPI Cards (#111114).
- * 2. 6-Tier Architecture Semantic Color Alignment with Zero Neon Glow.
- * 3. High-Contrast Specifications Table with SF Mono Tabular Alignment.
- * 4. Micro-Meter Capability Visualizers (Quality, Reasoning, Coding).
- * 5. Live Provider Health Ping Strip & Status Badges.
- * 6. Responsive 7-Tier Architecture Guidelines Grid.
- * 7. Tactile Refresh Button with 360° Continuous Spin Physics.
- * ============================================================================
- */
-
-/* ------------------------------------------------------------
- * 1. View Container & Header
- * ------------------------------------------------------------ */
-.registry-container {
-  flex: 1 1 0;
-  min-height: 0;
-  overflow-y: auto;
-  overflow-x: hidden;
-  padding: 28px 32px 64px;
-  max-width: 1320px;
-  margin: 0 auto;
-  width: 100%;
-  box-sizing: border-box;
-  -webkit-font-smoothing: antialiased;
-  -moz-osx-font-smoothing: grayscale;
-  text-rendering: optimizeLegibility;
-  animation: registryFadeIn 0.24s cubic-bezier(0.16, 1, 0.3, 1) both;
-}
-
-@keyframes registryFadeIn {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
+/* Model Catalog & Provider Health View */
+@layer views {
+  .summary-metrics-grid {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 14px;
   }
-  to {
-    opacity: 1;
-    transform: translateY(0);
+
+  .metric-card {
+    padding: 16px 18px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    box-shadow: var(--shadow-xs);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
   }
-}
 
-.registry-container .view-header {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  margin-bottom: 24px;
-  gap: 20px;
-}
-
-.registry-container .view-title-group h2 {
-  font-size: 22px;
-  font-weight: 600;
-  letter-spacing: -0.025em;
-  color: var(--text-primary);
-  margin: 0;
-  line-height: 1.25;
-}
-
-.registry-container .view-title-group .subtitle {
-  font-size: 13px;
-  color: var(--text-secondary);
-  margin-top: 6px;
-  line-height: 1.5;
-  max-width: 820px;
-}
-
-/* Refresh Button Tactile Physics */
-#refresh-registry-btn {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-  padding: 8px 16px;
-  background: var(--bg-surface, #111114);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  box-shadow: var(--hairline-specular);
-  color: var(--text-primary);
-  font-size: 13px;
-  font-weight: 500;
-  cursor: pointer;
-  white-space: nowrap;
-  user-select: none;
-  transition: all var(--spring-fast);
-}
-
-#refresh-registry-btn:hover {
-  background: var(--bg-surface-hover);
-  border-color: var(--border-mid);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.5), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-
-#refresh-registry-btn:active {
-  transform: scale(0.97);
-  transition: transform var(--spring-instant);
-}
-
-#refresh-registry-btn .refresh-icon,
-#refresh-registry-btn span {
-  display: inline-block;
-  font-size: 14px;
-  line-height: 1;
-}
-
-#refresh-registry-btn.is-loading span,
-#refresh-registry-btn.spinning span,
-#refresh-registry-btn.is-loading .refresh-icon,
-#refresh-registry-btn.spinning .refresh-icon {
-  animation: refreshSpin 0.75s linear infinite;
-}
-
-@keyframes refreshSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
-[data-theme="light"] #refresh-registry-btn {
-  background: #FFFFFF;
-  border-color: var(--border-mid);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-}
-
-/* ------------------------------------------------------------
- * 2. Summary Cards Grid (4-Metric Obsidian Strip)
- * ------------------------------------------------------------ */
-.registry-summary-grid {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 16px;
-  margin-bottom: 28px;
-}
-
-@media (max-width: 1080px) {
-  .registry-summary-grid {
-    grid-template-columns: repeat(2, 1fr);
+  .metric-label {
+    font-size: var(--font-size-xs);
+    font-weight: 560;
+    color: var(--text-muted);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
   }
-}
 
-@media (max-width: 580px) {
-  .registry-summary-grid {
-    grid-template-columns: 1fr;
+  .metric-value {
+    font-family: var(--font-mono);
+    font-size: 1.45rem;
+    font-weight: 640;
+    letter-spacing: -0.02em;
+    color: var(--text-primary);
   }
-}
 
-.registry-summary-grid .summary-card {
-  position: relative;
-  padding: 18px 20px;
-  background: var(--bg-surface, #111114);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-md);
-  box-shadow: var(--hairline-specular);
-  display: flex;
-  flex-direction: column;
-  gap: 6px;
-  overflow: hidden;
-  transition: transform var(--spring-fast), border-color var(--spring-fast);
-}
-
-.registry-summary-grid .summary-card:hover {
-  transform: translateY(-2px);
-  border-color: var(--border-mid);
-  box-shadow: 0 8px 24px -4px rgba(0, 0, 0, 0.6), inset 0 1px 0 rgba(255, 255, 255, 0.12);
-}
-
-[data-theme="light"] .registry-summary-grid .summary-card {
-  background: #FFFFFF;
-  border-color: var(--border-mid);
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
-}
-
-.registry-summary-grid .summary-card .card-title {
-  font-size: 11px;
-  color: var(--text-muted);
-  font-weight: 600;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-}
-
-.registry-summary-grid .summary-card .big-metric {
-  font-size: 26px;
-  font-weight: 700;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  color: var(--text-primary);
-  letter-spacing: -0.025em;
-  line-height: 1.15;
-  margin-top: 2px;
-}
-
-/* Natural High-Luminance Contrast (Monochrome) */
-.registry-summary-grid .summary-card .big-metric.text-green {
-  color: #FFFFFF !important;
-}
-
-.registry-summary-grid .summary-card .big-metric.text-blue {
-  color: #E5E5EA !important;
-}
-
-.registry-summary-grid .summary-card .card-desc {
-  font-size: 12px;
-  color: var(--text-muted);
-  line-height: 1.4;
-  margin-top: 2px;
-}
-
-/* ------------------------------------------------------------
- * 3. Provider Health Ping Strip
- * ------------------------------------------------------------ */
-.provider-ping-strip {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-}
-
-.ping-pill {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 3px 9px;
-  border-radius: var(--radius-full);
-  background: var(--bg-surface-sunken, #070709);
-  border: 1px solid var(--border-subtle);
-  font-size: 11px;
-  color: var(--text-secondary);
-}
-
-.ping-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background-color: var(--text-muted);
-}
-
-.ping-pill.connected .ping-dot {
-  background-color: var(--signal-emerald);
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.4);
-}
-
-.ping-pill.demo .ping-dot {
-  background-color: var(--signal-cyan);
-}
-
-.ping-pill.error .ping-dot {
-  background-color: var(--signal-rose);
-}
-
-.ping-provider {
-  font-weight: 500;
-  color: var(--text-primary);
-}
-
-.ping-val {
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  color: var(--text-muted);
-}
-
-/* ------------------------------------------------------------
- * 4. Specifications Table Panel & Data Table
- * ------------------------------------------------------------ */
-.panel-card.table-panel {
-  background: var(--bg-surface, #111114);
-  border: 1px solid var(--border-subtle);
-  box-shadow: var(--hairline-specular);
-  border-radius: var(--radius-md);
-  margin-bottom: 28px;
-  overflow: hidden;
-}
-
-[data-theme="light"] .panel-card.table-panel {
-  background: #FFFFFF;
-  border-color: var(--border-mid);
-}
-
-.panel-card .table-header {
-  padding: 16px 20px;
-  border-bottom: 1px solid var(--border-subtle);
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 12px;
-  flex-wrap: wrap;
-}
-
-.panel-card .table-title-group h3 {
-  font-size: 15px;
-  font-weight: 600;
-  color: var(--text-primary);
-  margin: 0;
-  letter-spacing: -0.01em;
-}
-
-.panel-card .table-title-group .table-hint {
-  font-size: 12px;
-  color: var(--text-muted);
-  margin-top: 3px;
-  display: inline-block;
-}
-
-.panel-card .table-title-group .table-hint code {
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--text-secondary);
-  background: rgba(255, 255, 255, 0.06);
-  padding: 1px 5px;
-  border-radius: 4px;
-  border: 1px solid var(--border-subtle);
-}
-
-.table-responsive {
-  overflow-x: auto;
-  -webkit-overflow-scrolling: touch;
-}
-
-.data-table {
-  width: 100%;
-  border-collapse: collapse;
-  font-size: 13px;
-  text-align: left;
-}
-
-.data-table thead {
-  background: rgba(255, 255, 255, 0.02);
-  border-bottom: 1px solid var(--border-subtle);
-}
-
-.data-table th {
-  padding: 11px 16px;
-  font-weight: 600;
-  font-size: 11px;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  color: var(--text-muted);
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  user-select: none;
-}
-
-.data-table td {
-  padding: 12px 16px;
-  border-bottom: 1px solid var(--border-subtle);
-  color: var(--text-secondary);
-  font-variant-numeric: tabular-nums lining-nums;
-  vertical-align: middle;
-  transition: background var(--spring-fast);
-}
-
-.data-table tbody tr:hover td {
-  background-color: var(--bg-surface-hover);
-  color: var(--text-primary);
-}
-
-.data-table tbody tr:last-child td {
-  border-bottom: none;
-}
-
-/* ------------------------------------------------------------
- * 5. Table Cell Components & 6-Tier Semantic Alignment
- * ------------------------------------------------------------ */
-
-/* Harmonized Tier Badges */
-.routing-tier-pill {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  font-weight: 700;
-  font-size: 10.5px;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  letter-spacing: 0.04em;
-  padding: 3px 8px;
-  border-radius: var(--radius-full);
-  text-transform: uppercase;
-  white-space: nowrap;
-}
-
-.tier-pill-analyzer {
-  background-color: rgba(255, 255, 255, 0.08) !important;
-  border: 1px solid rgba(255, 255, 255, 0.22) !important;
-  color: #FFFFFF !important;
-}
-
-.tier-pill-t1, .tier-pill-tier1,
-.tier-pill-t2, .tier-pill-tier2,
-.tier-pill-t3, .tier-pill-tier3,
-.tier-pill-t4, .tier-pill-tier4,
-.tier-pill-t5, .tier-pill-tier5,
-.tier-pill-t6, .tier-pill-tier6 {
-  background-color: rgba(255, 255, 255, 0.06) !important;
-  border: 1px solid rgba(255, 255, 255, 0.16) !important;
-  color: #D4D4D8 !important;
-}
-
-.tier-pill-t5, .tier-pill-tier5 {
-  background-color: var(--tier-5-bg) !important;
-  border: 1px solid var(--tier-5-border) !important;
-  color: var(--tier-5-text, #A1A1AA) !important;
-}
-
-.tier-pill-t6, .tier-pill-tier6 {
-  background-color: var(--tier-6-bg) !important;
-  border: 1px solid var(--tier-6-border) !important;
-  color: var(--tier-6-text, #8E8E93) !important;
-}
-
-/* Model Name Cell */
-.model-name-cell {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.model-name-title {
-  font-weight: 600;
-  color: var(--text-primary);
-  font-size: 13.5px;
-  line-height: 1.25;
-}
-
-.model-endpoint-id {
-  font-size: 11px;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  color: var(--text-muted);
-  letter-spacing: -0.01em;
-}
-
-/* Provider Tags */
-.prov-tag {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11px;
-  font-family: var(--font-mono);
-  font-weight: 600;
-  padding: 3px 8px;
-  border-radius: var(--radius-xs);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
-  white-space: nowrap;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #E4E4E7;
-}
-
-.prov-tag::before {
-  content: "";
-  display: inline-block;
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: #D4D4D8;
-}
-
-.prov-tag.gemini,
-.prov-tag.groq,
-.prov-tag.openrouter,
-.prov-tag.openai {
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  color: #E4E4E7;
-}
-.prov-tag.gemini::before,
-.prov-tag.groq::before,
-.prov-tag.openrouter::before,
-.prov-tag.openai::before {
-  background: #D4D4D8;
-}
-
-/* Capability Micro-Meters (Quality, Reasoning, Coding) */
-.metric-meter-cell {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.metric-meter-cell .meter-val {
-  font-size: 12px;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  font-weight: 600;
-  color: var(--text-primary);
-  min-width: 36px;
-  text-align: right;
-}
-
-.metric-meter-cell .meter-track {
-  width: 48px;
-  height: 4px;
-  background: #18181B;
-  border-radius: var(--radius-full);
-  overflow: hidden;
-  position: relative;
-}
-
-[data-theme="light"] .metric-meter-cell .meter-track {
-  background: #18181B;
-}
-
-.metric-meter-cell .meter-bar {
-  height: 100%;
-  border-radius: var(--radius-full);
-  transition: width 0.3s cubic-bezier(0.16, 1, 0.3, 1);
-}
-
-.meter-bar.bar-quality {
-  background: #FFFFFF;
-}
-
-.meter-bar.bar-reasoning {
-  background: #D4D4D8;
-}
-
-.meter-bar.bar-coding {
-  background: #A1A1AA;
-}
-
-/* Pricing Cell */
-.pricing-cell {
-  display: flex;
-  align-items: center;
-  gap: 4px;
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  font-size: 12px;
-}
-
-.pricing-cell .price-in {
-  color: var(--text-primary);
-}
-
-.pricing-cell .price-sep {
-  color: var(--text-muted);
-  opacity: 0.5;
-}
-
-.pricing-cell .price-out {
-  color: var(--text-secondary);
-}
-
-/* Latency & Context Cells */
-.latency-cell,
-.context-cell {
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  font-size: 12px;
-}
-
-.latency-cell.speed-fast {
-  color: #E4E4E7;
-  font-weight: 500;
-}
-
-/* Status Indicators */
-.status-indicator {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  font-size: 11.5px;
-  font-weight: 500;
-}
-
-.status-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: var(--radius-full);
-  background-color: var(--text-muted);
-}
-
-.status-indicator.active .status-dot {
-  background-color: var(--signal-emerald);
-}
-
-.status-indicator.active.ping-ok .status-dot {
-  background-color: var(--signal-emerald);
-  box-shadow: 0 0 6px rgba(255, 255, 255, 0.4);
-}
-
-.status-indicator.demo .status-dot {
-  background-color: var(--signal-cyan);
-}
-
-.status-indicator.error .status-dot {
-  background-color: var(--signal-rose);
-}
-
-.mode-badge {
-  font-size: 10px;
-  font-family: var(--font-mono);
-  padding: 1px 5px;
-  border-radius: var(--radius-xs);
-  background: rgba(255, 255, 255, 0.06);
-  color: var(--text-muted);
-  border: 1px solid var(--border-subtle);
-}
-
-/* ------------------------------------------------------------
- * 6. Architecture Tier Guidelines Grid
- * ------------------------------------------------------------ */
-.tier-guidelines-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(330px, 1fr));
-  gap: 16px;
-  padding: 20px;
-}
-
-.guideline-card {
-  padding: 16px 18px;
-  background: var(--bg-surface-sunken, #070709);
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-sm);
-  display: flex;
-  flex-direction: column;
-  gap: 10px;
-  transition: all var(--spring-fast);
-}
-
-.guideline-card:hover {
-  background: var(--bg-surface);
-  border-color: var(--border-mid);
-  transform: translateY(-1px);
-  box-shadow: 0 4px 16px rgba(0, 0, 0, 0.4);
-}
-
-[data-theme="light"] .guideline-card {
-  background: #FBFBFD;
-  border-color: var(--border-mid);
-}
-
-.guideline-card-head {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.guideline-title-group {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.guideline-title {
-  font-size: 14px;
-  font-weight: 600;
-  color: var(--text-primary);
-}
-
-.guideline-role-badge {
-  font-size: 11.5px;
-  color: var(--text-secondary);
-}
-
-.guideline-desc {
-  font-size: 12.5px;
-  color: var(--text-secondary);
-  line-height: 1.5;
-  margin: 0;
-}
-
-.guideline-cost-profile {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-wrap: wrap;
-  padding-top: 8px;
-  border-top: 1px solid var(--border-subtle);
-  font-family: var(--font-mono);
-  font-feature-settings: var(--font-features-tabular);
-  font-variant-numeric: tabular-nums lining-nums;
-  font-size: 11px;
-  color: var(--text-muted);
-}
-
-.guideline-cost-profile strong {
-  color: var(--text-secondary);
-}
-
-.guideline-cost-profile .highlight {
-  color: #FFFFFF;
-}
-
-.cost-sep {
-  opacity: 0.4;
+  .metric-sub {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+
+  .provider-ping-strip {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 10px 14px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+  }
+
+  .provider-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 5px 10px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+  }
+
+  .registry-model-name {
+    font-weight: 600;
+    color: var(--text-primary);
+  }
+
+  .registry-model-id {
+    font-family: var(--font-mono);
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .registry-row-focused {
+    background: var(--accent-primary-soft);
+    box-shadow: inset 3px 0 0 var(--accent-primary);
+  }
+
+  .quality-cell,
+  .latency-cell {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    min-width: 110px;
+  }
+
+  .latency-cell {
+    justify-content: flex-end;
+  }
+
+  .latency-cell .meter-track {
+    max-width: 68px;
+  }
+
+  .provider-ping-btn {
+    padding: 3px 8px;
+    border-radius: var(--radius-full);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    color: var(--text-secondary);
+    font-size: 11px;
+    cursor: pointer;
+    transition: border-color var(--transition-fast), color var(--transition-fast), background-color var(--transition-fast);
+  }
+
+  .provider-ping-btn:hover {
+    border-color: var(--accent-primary);
+    color: var(--accent-primary);
+  }
+
+  .tier-guidelines-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 14px;
+  }
+
+  .tier-guide-card {
+    padding: 16px;
+    border-radius: var(--radius-lg);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    transition: border-color var(--transition-fast), box-shadow var(--transition-fast);
+  }
+
+  .tier-guide-card.is-highlighted {
+    border-color: var(--accent-primary);
+    box-shadow: 0 0 0 3px var(--accent-primary-soft);
+  }
+
+  .tier-guide-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+  }
+
+  .tier-guide-bestfor {
+    font-size: var(--font-size-xs);
+    color: var(--text-secondary);
+    line-height: 1.45;
+  }
+
+  .tier-guide-examples {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+  }
+
+  .tier-example-chip {
+    padding: 4px 8px;
+    border-radius: var(--radius-sm);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-elevated);
+    font-size: 11px;
+    color: var(--text-secondary);
+    cursor: pointer;
+    text-align: left;
+  }
+
+  .tier-example-chip:hover {
+    border-color: var(--accent-primary);
+    color: var(--text-primary);
+  }
+
+  @media (max-width: 960px) {
+    .summary-metrics-grid {
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+  }
+
+  @media (max-width: 560px) {
+    .summary-metrics-grid {
+      grid-template-columns: 1fr;
+    }
+  }
 }

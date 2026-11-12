@@ -1,673 +1,503 @@
 /**
  * @file registry.js
- * @description Context-Aware Smart LLM Switcher — Model Registry & Architecture Tiers Module.
- * Chunk 9 of Frontend Modularization.
- * 
- * Embodies Apple HIG & Claude Design Principles:
- * - Deterministic, zero-latency state transitions.
- * - Tabular mono precision numbers (font-variant-numeric: tabular-nums).
- * - Micro-meter visualizations for multi-dimensional capability scores.
- * - Fluff-free, grounded multi-tier architecture catalog.
- * - Resilient fallback states when network or backend services are unavailable.
+ * @description Single-Sourced Model Catalog, Tier Playbook, Provider Health Strip & Chat Handoff.
+ * Prices, latencies, and context windows match `backend/app/registry.py` verbatim.
  */
 
-// Canonical fallback models matching backend/app/registry.py in case backend is offline
-const CANONICAL_FALLBACK_MODELS = [
+import { $, escapeHtml, formatTierBadge, normalizeTierKey, shortModelName, showToast } from "./utils.js";
+import { AppStore, emitAppEvent, subscribeStore } from "./store.js";
+import { fetchBenchmarkMatrix, fetchModels, fetchProvidersHealth, testProviderConnection } from "./api.js";
+
+export const CANONICAL_FALLBACK_MODELS = [
   {
-    model_id: "gemini-3.5-flash-lite",
+    id: "gemini:gemini-3.5-flash-lite",
     name: "Gemini 3.5 Flash-Lite",
     provider: "gemini",
-    endpoint_model: "gemini-3.5-flash-lite",
-    available: true,
-    demo_mode: false,
-    mode: "live",
-    quality: 0.88,
-    reasoning: 0.82,
-    coding: 0.78,
-    context_window: 1000000,
-    input_price_per_mtok: 0.075,
-    output_price_per_mtok: 0.300,
-    expected_latency_ms: 300,
-    tier: "tier1",
-    fallback_model: "gpt-oss-20b"
+    tier: "tier_1",
+    quality_score: 0.82,
+    reasoning_score: 0.78,
+    coding_score: 0.78,
+    input_price_per_1m: 0.075,
+    output_price_per_1m: 0.30,
+    avg_latency_ms: 300,
+    max_context_tokens: 1048576,
+    best_for: "Quick definitions, summaries, formatting, and short factual Q&A.",
   },
   {
-    model_id: "gpt-oss-20b",
+    id: "groq:openai/gpt-oss-20b",
     name: "GPT-OSS 20B",
     provider: "groq",
-    endpoint_model: "openai/gpt-oss-20b",
-    available: true,
-    demo_mode: false,
-    mode: "live",
-    quality: 0.84,
-    reasoning: 0.78,
-    coding: 0.75,
-    context_window: 128000,
-    input_price_per_mtok: 0.050,
-    output_price_per_mtok: 0.150,
-    expected_latency_ms: 200,
-    tier: "tier2",
-    fallback_model: "gemini-3.5-flash-lite"
+    tier: "tier_2",
+    quality_score: 0.84,
+    reasoning_score: 0.80,
+    coding_score: 0.82,
+    input_price_per_1m: 0.075,
+    output_price_per_1m: 0.30,
+    avg_latency_ms: 200,
+    max_context_tokens: 131072,
+    best_for: "Ultra-fast everyday chat, brainstorming, and snappy multi-turn follow-ups.",
   },
   {
-    model_id: "gemini-3.6-flash",
+    id: "gemini:gemini-3.6-flash",
     name: "Gemini 3.6 Flash",
     provider: "gemini",
-    endpoint_model: "gemini-3.6-flash",
-    available: true,
-    demo_mode: false,
-    mode: "live",
-    quality: 0.92,
-    reasoning: 0.88,
-    coding: 0.85,
-    context_window: 1000000,
-    input_price_per_mtok: 0.100,
-    output_price_per_mtok: 0.400,
-    expected_latency_ms: 450,
-    tier: "tier3",
-    fallback_model: "gemini-3.5-flash-lite"
+    tier: "tier_3",
+    quality_score: 0.88,
+    reasoning_score: 0.85,
+    coding_score: 0.86,
+    input_price_per_1m: 0.150,
+    output_price_per_1m: 0.60,
+    avg_latency_ms: 450,
+    max_context_tokens: 1048576,
+    best_for: "Long-document synthesis, comparisons, and balanced analysis.",
   },
   {
-    model_id: "qwen3.8-27b",
-    name: "Qwen3.8 27B",
+    id: "groq:qwen/qwen3.8-27b",
+    name: "Qwen 3.8 27B",
     provider: "groq",
-    endpoint_model: "qwen/qwen3.8-27b",
-    available: true,
-    demo_mode: false,
-    mode: "live",
-    quality: 0.91,
-    reasoning: 0.86,
-    coding: 0.96,
-    context_window: 128000,
-    input_price_per_mtok: 0.200,
-    output_price_per_mtok: 0.600,
-    expected_latency_ms: 380,
-    tier: "tier4",
-    fallback_model: "gemini-3.6-flash"
+    tier: "tier_4",
+    quality_score: 0.92,
+    reasoning_score: 0.88,
+    coding_score: 0.96,
+    input_price_per_1m: 0.800,
+    output_price_per_1m: 4.00,
+    avg_latency_ms: 320,
+    max_context_tokens: 131072,
+    best_for: "Code generation, debugging, SQL queries, and refactoring.",
   },
   {
-    model_id: "gpt-oss-120b",
+    id: "groq:openai/gpt-oss-120b",
     name: "GPT-OSS 120B",
     provider: "groq",
-    endpoint_model: "openai/gpt-oss-120b",
-    available: true,
-    demo_mode: false,
-    mode: "live",
-    quality: 0.94,
-    reasoning: 0.92,
-    coding: 0.88,
-    context_window: 128000,
-    input_price_per_mtok: 0.350,
-    output_price_per_mtok: 0.900,
-    expected_latency_ms: 520,
-    tier: "tier5",
-    fallback_model: "gemini-3.6-flash"
+    tier: "tier_5",
+    quality_score: 0.96,
+    reasoning_score: 0.97,
+    coding_score: 0.92,
+    input_price_per_1m: 0.150,
+    output_price_per_1m: 0.60,
+    avg_latency_ms: 480,
+    max_context_tokens: 131072,
+    best_for: "Mathematical proofs, logic puzzles, and deep architectural reasoning.",
   },
   {
-    model_id: "gemini-3.8-flash",
+    id: "gemini:gemini-3.8-flash",
     name: "Gemini 3.8 Flash",
     provider: "gemini",
-    endpoint_model: "gemini-3.8-flash",
-    available: true,
-    demo_mode: false,
-    mode: "live",
-    quality: 0.96,
-    reasoning: 0.94,
-    coding: 0.92,
-    context_window: 1000000,
-    input_price_per_mtok: 0.300,
-    output_price_per_mtok: 1.200,
-    expected_latency_ms: 650,
-    tier: "tier6",
-    fallback_model: "gemini-3.5-flash-lite"
-  }
-];
-
-// 7 Architecture Tier Role Profiles & Cost Guidelines
-const TIER_GUIDELINE_DATA = [
+    tier: "tier_6",
+    quality_score: 0.97,
+    reasoning_score: 0.95,
+    coding_score: 0.94,
+    input_price_per_1m: 0.300,
+    output_price_per_1m: 1.20,
+    avg_latency_ms: 600,
+    max_context_tokens: 1048576,
+    best_for: "Frontier precision on subtle edge cases, escalations, and complex instructions.",
+  },
   {
-    tier: "ANALYZER",
-    tierClass: "tier-pill-analyzer",
-    provider: "gemini",
-    providerLabel: "Google Gemini",
+    id: "gemini:gemini-3.1-flash-lite",
     name: "Gemini 3.1 Flash-Lite",
-    role: "LinUCB Router & Multi-Signal Intent Classifier",
-    desc: "Real-time query evaluation, task classification (Coding, Reasoning, General), context length inspection, and budget-constrained decision engine. Resolves routine queries directly in Self-Answer mode with 0 downstream model hops; dynamically routes remaining tasks using contextual bandit exploration (α=1.0).",
-    inPrice: "$0.075",
-    outPrice: "$0.30",
-    latency: "~180 ms",
-    context: "1,000,000"
-  },
-  {
-    tier: "TIER 1",
-    tierClass: "tier-pill-t1",
     provider: "gemini",
-    providerLabel: "Google Gemini",
-    name: "Gemini 3.5 Flash-Lite (Fast / Routine)",
-    role: "High-Throughput Conversational Turns",
-    desc: "Optimized for short summaries, conversational greetings, definitions, and high-frequency queries. Provides the fastest token return and lowest baseline cost for routine conversational turns ($0.075 / $0.30 per Mtok).",
-    inPrice: "$0.075",
-    outPrice: "$0.30",
-    latency: "~300 ms",
-    context: "1,000,000"
+    tier: "tier_1",
+    quality_score: 0.82,
+    reasoning_score: 0.80,
+    coding_score: 0.80,
+    input_price_per_1m: 0.050,
+    output_price_per_1m: 0.20,
+    avg_latency_ms: 250,
+    max_context_tokens: 1000000,
+    best_for: "Ultra-budget lightweight classification and short extractions.",
   },
-  {
-    tier: "TIER 2",
-    tierClass: "tier-pill-t2",
-    provider: "groq",
-    providerLabel: "Groq LPU",
-    name: "GPT-OSS 20B (Fast General Purpose)",
-    role: "Sub-200ms Token Velocity Engine",
-    desc: "Unmatched token generation velocity accelerated on Groq LPU tensor hardware. Excels at rapid multi-turn chat, casual Q&A, entity extraction, and high-velocity factual synthesis (~200 ms latency).",
-    inPrice: "$0.05",
-    outPrice: "$0.15",
-    latency: "~200 ms",
-    context: "128,000"
-  },
-  {
-    tier: "TIER 3",
-    tierClass: "tier-pill-t3",
-    provider: "gemini",
-    providerLabel: "Google Gemini",
-    name: "Gemini 3.6 Flash (Balanced Workhorse)",
-    role: "Pareto-Optimal General Intelligence",
-    desc: "The primary workhorse arm balancing high semantic accuracy and low cost. Ideal for long-form document comprehension, complex multi-step dialogue, and structured knowledge synthesis with 1M context.",
-    inPrice: "$0.10",
-    outPrice: "$0.40",
-    latency: "~450 ms",
-    context: "1,000,000"
-  },
-  {
-    tier: "TIER 4",
-    tierClass: "tier-pill-t4",
-    provider: "groq",
-    providerLabel: "Groq LPU",
-    name: "Qwen3.8 27B (Coding Specialist)",
-    role: "Technical Software Engineering Arm",
-    desc: "Deeply calibrated model weights for code generation, syntax refactoring, algorithmic DSA challenges, SQL query authoring, and AST error diagnosis (0.96 benchmark coding capability index).",
-    inPrice: "$0.20",
-    outPrice: "$0.60",
-    latency: "~380 ms",
-    context: "128,000"
-  },
-  {
-    tier: "TIER 5",
-    tierClass: "tier-pill-t5",
-    provider: "groq",
-    providerLabel: "Groq LPU",
-    name: "GPT-OSS 120B (Deep Reasoning)",
-    role: "Multi-Constraint Deductive Logic",
-    desc: "Dense high-parameter reasoning engine designed for mathematical proofs, intricate logic puzzles, multi-constraint deduction, counterfactual evaluation, and complex decision trees (0.92 reasoning index).",
-    inPrice: "$0.35",
-    outPrice: "$0.90",
-    latency: "~520 ms",
-    context: "128,000"
-  },
-  {
-    tier: "TIER 6",
-    tierClass: "tier-pill-t6",
-    provider: "gemini",
-    providerLabel: "Google Gemini",
-    name: "Gemini 3.8 Flash (High Capability)",
-    role: "Frontier Escalation & System Architecture",
-    desc: "Sovereign top-tier frontier model for difficult research, multi-domain system architecture, ambiguous prompts, and automated fallback escalation when lower tiers experience latency or rate limits.",
-    inPrice: "$0.30",
-    outPrice: "$1.20",
-    latency: "~650 ms",
-    context: "1,000,000"
-  }
 ];
 
-/**
- * Escapes HTML entities defensively to eliminate XSS risks.
- * @param {string|number|null|undefined} str
- * @returns {string}
- */
-function escapeHtml(str) {
-  if (str == null) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+export const TIER_GUIDELINE_DATA = [
+  {
+    tier: "tier_1",
+    title: "Tier 1 · Fast Routine",
+    bestFor: "Lightweight Q&A, concise summaries, formatting, and classification.",
+    examples: [
+      "Define idempotency in REST APIs in two sentences.",
+      "Turn these bullet notes into a short standup update.",
+    ],
+  },
+  {
+    tier: "tier_2",
+    title: "Tier 2 · Fast General",
+    bestFor: "Sub-second conversational follow-ups and quick idea generation.",
+    examples: [
+      "Give me 4 edge cases to test in a rate limiter.",
+      "Explain eventual consistency cleanly.",
+    ],
+  },
+  {
+    tier: "tier_3",
+    title: "Tier 3 · Balanced Synthesis",
+    bestFor: "Multi-factor comparisons, trade-off memos, and long-context reading.",
+    examples: [
+      "Compare Redis Streams vs Kafka for an early-stage event pipeline.",
+    ],
+  },
+  {
+    tier: "tier_4",
+    title: "Tier 4 · Code & Tech",
+    bestFor: "Algorithms, debugging stack traces, SQL tuning, and system code.",
+    examples: [
+      "Write a thread-safe Python LRU cache with TTL expiration.",
+    ],
+  },
+  {
+    tier: "tier_5",
+    title: "Tier 5 · Deep Reasoning",
+    bestFor: "Formal proofs, step-by-step verification, and root-cause analysis.",
+    examples: [
+      "Prove that sqrt(2) is irrational and outline the contradiction step.",
+    ],
+  },
+  {
+    tier: "tier_6",
+    title: "Tier 6 · Frontier Verification",
+    bestFor: "High-stakes prompts and automatic escalation when lower tiers are uncertain.",
+    examples: [
+      "Design a zero-downtime shard migration plan with rollback invariants.",
+    ],
+  },
+];
+
+function getBestForCopy(model) {
+  if (model.best_for) return model.best_for;
+  const fallback = CANONICAL_FALLBACK_MODELS.find(
+    (m) => m.id === model.id || normalizeTierKey(m.tier) === normalizeTierKey(model.tier)
+  );
+  return fallback?.best_for || "Adaptive general-purpose workload.";
 }
 
-/**
- * Maps a tier identifier string to its corresponding CSS class.
- * @param {string} tier
- * @returns {string}
- */
-function getTierPillClass(tier) {
-  const t = String(tier || "").toLowerCase().trim();
-  if (t === "analyzer" || t === "router") return "tier-pill-analyzer";
-  if (t === "tier1" || t === "t1") return "tier-pill-t1";
-  if (t === "tier2" || t === "t2") return "tier-pill-t2";
-  if (t === "tier3" || t === "t3") return "tier-pill-t3";
-  if (t === "tier4" || t === "t4") return "tier-pill-t4";
-  if (t === "tier5" || t === "t5") return "tier-pill-t5";
-  if (t === "tier6" || t === "t6") return "tier-pill-t6";
-  return "tier-pill-t3";
+function getTryPromptForModel(model) {
+  const tierKey = normalizeTierKey(model.tier);
+  const guide = TIER_GUIDELINE_DATA.find((g) => g.tier === tierKey);
+  return guide?.examples?.[0] || `Explain when ${shortModelName(model.name || model.id)} should be selected.`;
 }
 
-/**
- * Normalizes provider string for CSS class styling.
- * @param {string} provider
- * @returns {string}
- */
-function getProviderClass(provider) {
-  const p = String(provider || "").toLowerCase().trim();
-  if (p.includes("gemini") || p.includes("google")) return "gemini";
-  if (p.includes("groq")) return "groq";
-  if (p.includes("openrouter")) return "openrouter";
-  if (p.includes("openai")) return "openai";
-  return "gemini";
-}
+export function updateRegistrySummaryMetrics(models) {
+  const list = Array.isArray(models) && models.length ? models : CANONICAL_FALLBACK_MODELS;
+  const inPrices = list.map((m) => Number(m.input_price_per_1m ?? m.input_price_per_mtok ?? m.input_cost_per_1m ?? 0)).filter((n) => n > 0);
+  const lats = list.map((m) => Number(m.avg_latency_ms ?? m.expected_latency_ms ?? m.latency_ms ?? 0)).filter((n) => n > 0);
+  const ctxs = list.map((m) => Number(m.max_context_tokens ?? m.context_window ?? 0)).filter((n) => n > 0);
 
-/**
- * Formats provider display label.
- * @param {string} provider
- * @returns {string}
- */
-function getProviderLabel(provider) {
-  const p = String(provider || "").toLowerCase().trim();
-  if (p.includes("gemini") || p.includes("google")) return "Google Gemini";
-  if (p.includes("groq")) return "Groq LPU";
-  if (p.includes("openrouter")) return "OpenRouter";
-  if (p.includes("openai")) return "OpenAI";
-  return provider ? provider.toUpperCase() : "GEMINI";
-}
-
-/**
- * Safe fetch wrapper that uses window.apiFetch (with credential headers) if available.
- * @param {string} url
- * @param {RequestInit} [options]
- * @returns {Promise<Response>}
- */
-async function fetchWithFallback(url, options) {
-  if (typeof window !== "undefined" && typeof window.apiFetch === "function") {
-    return window.apiFetch(url, options);
+  if ($("reg-total-models")) $("reg-total-models").textContent = String(list.length);
+  if ($("reg-price-range") && inPrices.length) {
+    $("reg-price-range").textContent = `$${Math.min(...inPrices).toFixed(3)} – $${Math.max(...inPrices).toFixed(3)}`;
   }
-  return fetch(url, options);
-}
-
-/**
- * Fetches live provider health from /api/providers/health
- * @returns {Promise<Object|null>}
- */
-async function checkProviderHealth() {
-  try {
-    const resp = await fetchWithFallback("/api/providers/health");
-    if (resp.ok) {
-      return await resp.json();
-    }
-  } catch (err) {
-    console.warn("[ModelRegistry] Failed to fetch provider health ping:", err);
+  if ($("reg-min-lat") && lats.length) {
+    $("reg-min-lat").textContent = `${Math.round(Math.min(...lats))} ms`;
   }
-  return null;
-}
-
-/**
- * Shows toast notification safely using the global showToast if defined.
- * @param {string} message
- * @param {"success"|"info"|"error"|"warning"} type
- */
-function notifyToast(message, type = "info") {
-  if (typeof window !== "undefined" && typeof window.showToast === "function") {
-    window.showToast(message, type);
-  } else {
-    console.log(`[Registry Toast] [${type}] ${message}`);
+  if ($("reg-max-context") && ctxs.length) {
+    const maxCtx = Math.max(...ctxs);
+    $("reg-max-context").textContent = maxCtx >= 1000000 ? `${(maxCtx / 1000000).toFixed(1)}M` : `${Math.round(maxCtx / 1024)}K`;
   }
 }
 
-/**
- * Updates the 4 executive summary KPI metrics at the top of the Model Registry view.
- * @param {Array<Object>} models
- */
-function updateRegistrySummaryMetrics(models) {
-  const totalModelsEl = document.getElementById("reg-total-models");
-  const priceRangeEl = document.getElementById("reg-price-range");
-  const minLatEl = document.getElementById("reg-min-lat");
-  const maxContextEl = document.getElementById("reg-max-context");
-
-  if (!models || models.length === 0) {
-    if (totalModelsEl) totalModelsEl.textContent = "6";
-    if (priceRangeEl) priceRangeEl.textContent = "$0.05 – $1.20";
-    if (minLatEl) minLatEl.textContent = "~200 ms";
-    if (maxContextEl) maxContextEl.textContent = "1,000,000";
-    return;
-  }
-
-  // Active Models count
-  if (totalModelsEl) {
-    totalModelsEl.textContent = models.length.toString();
-  }
-
-  // Calculate pricing range
-  const validInPrices = models.map(m => Number(m.input_price_per_mtok)).filter(p => !isNaN(p) && p > 0);
-  const validOutPrices = models.map(m => Number(m.output_price_per_mtok)).filter(p => !isNaN(p) && p > 0);
-  if (priceRangeEl && validInPrices.length > 0 && validOutPrices.length > 0) {
-    const minIn = Math.min(...validInPrices);
-    const maxOut = Math.max(...validOutPrices);
-    priceRangeEl.textContent = `$${minIn.toFixed(2)} – $${maxOut.toFixed(2)}`;
-  }
-
-  // Calculate fastest response latency
-  const validLatencies = models.map(m => Number(m.expected_latency_ms)).filter(l => !isNaN(l) && l > 0);
-  if (minLatEl && validLatencies.length > 0) {
-    const minLat = Math.min(...validLatencies);
-    minLatEl.textContent = `~${minLat} ms`;
-  }
-
-  // Calculate max context window
-  const validContexts = models.map(m => Number(m.context_window)).filter(c => !isNaN(c) && c > 0);
-  if (maxContextEl && validContexts.length > 0) {
-    const maxCtx = Math.max(...validContexts);
-    maxContextEl.textContent = maxCtx.toLocaleString();
+function scrollToFocusedRegistryRow() {
+  if (typeof document === "undefined" || AppStore.activeView !== "registry") return;
+  if (!AppStore.focusedTier && !AppStore.focusedModelId) return;
+  const tbody = $("registry-table-body");
+  const targetRow = tbody?.querySelector(".registry-row-focused")
+    || $("tier-guidelines-grid")?.querySelector(".tier-guide-card.is-highlighted");
+  if (targetRow && typeof targetRow.scrollIntoView === "function") {
+    requestAnimationFrame(() => {
+      targetRow.scrollIntoView({ behavior: "smooth", block: "center" });
+    });
   }
 }
 
-/**
- * Renders the live provider ping status strip above the model registry table.
- * @param {Object|null} healthData
- */
-function renderProviderPingStrip(healthData) {
-  let strip = document.getElementById("provider-ping-strip");
-  if (!strip) {
-    const tableHeader = document.querySelector("#view-registry .table-header");
-    if (tableHeader) {
-      strip = document.createElement("div");
-      strip.id = "provider-ping-strip";
-      strip.className = "provider-ping-strip";
-      tableHeader.appendChild(strip);
-    }
-  }
-  if (!strip) return;
-
-  const providers = (healthData && healthData.providers) ? healthData.providers : (healthData || {});
-  const defaultList = [
-    { key: "gemini", label: "Google Gemini", defaultModel: "Gemini 3.5 / 3.6 / 3.8" },
-    { key: "groq", label: "Groq LPU", defaultModel: "GPT-OSS 20B / Qwen3.8 / 120B" },
-    { key: "openrouter", label: "OpenRouter", defaultModel: "Optional Fallback" }
-  ];
-
-  strip.innerHTML = defaultList.map(item => {
-    const p = providers[item.key];
-    let statusClass = "inactive";
-    let statusText = "Offline";
-    let pingText = "";
-
-    if (p) {
-      if (p.status === "connected") {
-        statusClass = "connected";
-        statusText = "Connected";
-        pingText = p.latency_ms ? `· ${Math.round(p.latency_ms)} ms` : "· Online";
-      } else if (p.status === "missing_api_key") {
-        statusClass = "demo";
-        statusText = "Demo Mode";
-        pingText = "· Calibrated";
-      } else if (p.status === "error") {
-        statusClass = "error";
-        statusText = "Error";
-        pingText = "· Outage";
-      }
-    } else {
-      statusClass = "demo";
-      statusText = "Standby";
-      pingText = "· Ready";
-    }
-
-    return `
-      <div class="ping-pill ${statusClass}" title="${escapeHtml(item.label)} Status: ${statusText} ${pingText}">
-        <span class="ping-dot"></span>
-        <span class="ping-provider">${escapeHtml(item.label)}</span>
-        <span class="ping-val">${escapeHtml(statusText)} ${escapeHtml(pingText)}</span>
-      </div>
-    `;
-  }).join("");
-}
-
-/**
- * Renders the specifications table rows from model list.
- * @param {Array<Object>} models
- * @param {Object|null} [healthData]
- */
-function renderRegistryTable(models, healthData = null) {
-  const tbody = document.getElementById("registry-table-body");
+export function renderRegistryTable(models) {
+  const tbody = $("registry-table-body");
   if (!tbody) return;
+  const list = Array.isArray(models) && models.length ? models : CANONICAL_FALLBACK_MODELS;
+  const focusedTier = AppStore.focusedTier ? normalizeTierKey(AppStore.focusedTier) : null;
+  const focusedModel = AppStore.focusedModelId ? String(AppStore.focusedModelId).trim() : null;
 
-  if (!models || models.length === 0) {
-    tbody.innerHTML = `<tr><td colspan="10" class="empty-state">No registered models found.</td></tr>`;
-    return;
-  }
+  const matchesModelEntry = (m) => {
+    if (!focusedModel) return false;
+    return (
+      m.model_id === focusedModel
+      || m.endpoint_model === focusedModel
+      || m.id === focusedModel
+      || shortModelName(m.endpoint_model || m.model_id || m.id) === shortModelName(focusedModel)
+    );
+  };
+  const anyModelMatched = focusedModel ? list.some(matchesModelEntry) : false;
 
-  const providersHealth = (healthData && healthData.providers) ? healthData.providers : (healthData || {});
+  const lats = list.map((m) => Number(m.avg_latency_ms ?? m.expected_latency_ms ?? m.latency_ms ?? 0)).filter((n) => n > 0);
+  const minLat = lats.length ? Math.min(...lats) : 200;
+  const maxLat = Math.max(800, ...lats, 1);
 
-  tbody.innerHTML = models.map(m => {
-    const tierDisplay = (m.tier || "tier").toUpperCase();
-    const tierPillClass = getTierPillClass(m.tier);
-    const providerClass = getProviderClass(m.provider);
-    const providerName = getProviderLabel(m.provider);
-
-    const inPrice = Number(m.input_price_per_mtok || 0).toFixed(3);
-    const outPrice = Number(m.output_price_per_mtok || 0).toFixed(3);
-
-    const qualityVal = m.quality != null ? Math.round(Number(m.quality) * 100) : null;
-    const reasoningVal = m.reasoning != null ? Math.round(Number(m.reasoning) * 100) : null;
-    const codingVal = m.coding != null ? Math.round(Number(m.coding) * 100) : null;
-
-    const latencyMs = Number(m.expected_latency_ms || 0);
-    const isFast = latencyMs > 0 && latencyMs <= 250;
-    const isOnline = m.available !== false;
-    const modeStr = m.mode ? String(m.mode).toLowerCase() : (m.demo_mode ? "demo" : "live");
-
-    // Check live provider ping status
-    const pHealth = providersHealth[m.provider];
-    let statusBadge = "";
-    if (pHealth && pHealth.status === "connected") {
-      const pingMs = pHealth.latency_ms ? `${Math.round(pHealth.latency_ms)}ms` : "ok";
-      statusBadge = `<span class="status-indicator active ping-ok" title="Provider ping: ${pingMs} | Status: Online"><span class="status-dot"></span> Active <span class="mode-badge ping-badge">${pingMs}</span></span>`;
-    } else if (pHealth && pHealth.status === "missing_api_key") {
-      statusBadge = `<span class="status-indicator demo" title="Simulated evaluation arm / Demo mode"><span class="status-dot"></span> Demo <span class="mode-badge">sim</span></span>`;
-    } else if (pHealth && pHealth.status === "error") {
-      statusBadge = `<span class="status-indicator error" title="${escapeHtml(pHealth.error || 'Connection error')}"><span class="status-dot"></span> Degraded</span>`;
-    } else if (isOnline) {
-      statusBadge = `<span class="status-indicator active" title="Model Arm is Online & Active"><span class="status-dot"></span> Active <span class="mode-badge">${escapeHtml(modeStr)}</span></span>`;
-    } else {
-      statusBadge = `<span class="status-indicator inactive" title="Model Arm is Offline or Disabled"><span class="status-dot"></span> Inactive</span>`;
-    }
-
-    const qualityCell = qualityVal != null
-      ? `<div class="metric-meter-cell"><span class="meter-val">${qualityVal}%</span><div class="meter-track"><div class="meter-bar bar-quality" style="width: ${qualityVal}%;"></div></div></div>`
-      : `<span>—</span>`;
-
-    const reasoningCell = reasoningVal != null
-      ? `<div class="metric-meter-cell"><span class="meter-val">${reasoningVal}%</span><div class="meter-track"><div class="meter-bar bar-reasoning" style="width: ${reasoningVal}%;"></div></div></div>`
-      : `<span>—</span>`;
-
-    const codingCell = codingVal != null
-      ? `<div class="metric-meter-cell"><span class="meter-val">${codingVal}%</span><div class="meter-track"><div class="meter-bar bar-coding" style="width: ${codingVal}%;"></div></div></div>`
-      : `<span>—</span>`;
+  tbody.innerHTML = list.map((m) => {
+    const tierKey = normalizeTierKey(m.tier);
+    const tierBadge = formatTierBadge(tierKey);
+    const quality = Number(m.quality_score ?? m.quality ?? 0.85);
+    const qPct = Math.round(quality * 100);
+    const inP = Number(m.input_price_per_1m ?? m.input_price_per_mtok ?? m.input_cost_per_1m ?? 0);
+    const outP = Number(m.output_price_per_1m ?? m.output_price_per_mtok ?? m.output_cost_per_1m ?? 0);
+    const lat = Math.round(Number(m.avg_latency_ms ?? m.expected_latency_ms ?? m.latency_ms ?? 0));
+    const speedScore = lat > 0 ? Math.max(0.15, Math.min(1, 1 - (lat - minLat) / Math.max(1, maxLat))) : 0.5;
+    const ctx = Number(m.max_context_tokens ?? m.context_window ?? 131072);
+    const ctxLabel = ctx >= 1000000 ? "1.0M" : `${Math.round(ctx / 1024)}K`;
+    const isFocused = matchesModelEntry(m)
+      || ((!focusedModel || !anyModelMatched) && focusedTier && tierKey === focusedTier);
+    const tryPrompt = getTryPromptForModel(m);
 
     return `
-      <tr>
-        <td><span class="routing-tier-pill ${tierPillClass}">${escapeHtml(tierDisplay)}</span></td>
+      <tr class="${isFocused ? "registry-row-focused" : ""}" data-tier-row="${escapeHtml(tierKey)}" data-model-id="${escapeHtml(m.model_id || m.id || "")}" data-endpoint-model="${escapeHtml(m.endpoint_model || "")}">
+        <td><span class="tier-pill" data-tier="${escapeHtml(tierKey)}">${escapeHtml(tierBadge)}</span></td>
         <td>
-          <div class="model-name-cell">
-            <span class="model-name-title">${escapeHtml(m.name || m.model_id)}</span>
-            <span class="model-endpoint-id">${escapeHtml(m.endpoint_model || m.model_id || "")}</span>
+          <div class="registry-model-name">${escapeHtml(m.name || shortModelName(m.endpoint_model || m.model_id || m.id))}</div>
+          <div class="registry-model-id">${escapeHtml(m.endpoint_model || m.model_id || m.id || "")}</div>
+        </td>
+        <td>${escapeHtml(m.provider || "api")}</td>
+        <td>${escapeHtml(getBestForCopy(m))}</td>
+        <td>
+          <div class="quality-cell">
+            <div class="meter-track"><div class="meter-bar" data-meter-val="${quality.toFixed(2)}"></div></div>
+            <span class="mono">${qPct}%</span>
           </div>
         </td>
-        <td><span class="prov-tag ${providerClass}">${escapeHtml(providerName)}</span></td>
-        <td>${qualityCell}</td>
-        <td>${reasoningCell}</td>
-        <td>${codingCell}</td>
-        <td>
-          <div class="pricing-cell">
-            <span class="price-in">$${inPrice}</span>
-            <span class="price-sep">/</span>
-            <span class="price-out">$${outPrice}</span>
+        <td class="num">$${inP.toFixed(3)} / $${outP.toFixed(2)}</td>
+        <td class="num">
+          <div class="latency-cell">
+            <div class="meter-track"><div class="meter-bar" data-meter-val="${speedScore.toFixed(2)}"></div></div>
+            <span class="mono">${lat > 0 ? `${lat} ms` : "—"}</span>
           </div>
         </td>
-        <td><span class="latency-cell ${isFast ? 'speed-fast' : ''}">~${latencyMs} ms</span></td>
-        <td><span class="context-cell">${m.context_window ? Number(m.context_window).toLocaleString() : '—'}</span></td>
-        <td>${statusBadge}</td>
-      </tr>
-    `;
+        <td class="num">${ctxLabel}</td>
+        <td class="text-right">
+          <button type="button" class="btn-secondary btn-sm" data-try-prompt="${escapeHtml(tryPrompt)}" data-tier="${escapeHtml(tierKey)}">Try in chat</button>
+        </td>
+      </tr>`;
   }).join("");
+
+  tbody.querySelectorAll("[data-meter-val]").forEach((bar) => {
+    bar.style.setProperty("--meter-scale", bar.getAttribute("data-meter-val") || "0");
+  });
+
+  scrollToFocusedRegistryRow();
 }
 
-/**
- * Renders the 7 architecture guidelines cards (LinUCB Router + 6 response tiers).
- */
-function renderTierGuidelines() {
-  const guidelinesGrid = document.getElementById("tier-guidelines-grid");
-  if (!guidelinesGrid) return;
+export function renderTierGuidelines() {
+  const grid = $("tier-guidelines-grid");
+  if (!grid) return;
+  const focusedTier = AppStore.focusedTier ? normalizeTierKey(AppStore.focusedTier) : null;
 
-  guidelinesGrid.innerHTML = TIER_GUIDELINE_DATA.map(item => `
-    <div class="guideline-card">
-      <div class="guideline-card-head">
-        <span class="routing-tier-pill ${item.tierClass}">${escapeHtml(item.tier)}</span>
-        <span class="prov-tag ${item.provider}">${escapeHtml(item.providerLabel)}</span>
+  grid.innerHTML = TIER_GUIDELINE_DATA.map((g) => `
+    <article class="tier-guide-card${focusedTier === g.tier ? " is-highlighted" : ""}" data-guide-tier="${escapeHtml(g.tier)}">
+      <div class="tier-guide-header">
+        <strong>${escapeHtml(g.title)}</strong>
+        <span class="tier-pill" data-tier="${escapeHtml(g.tier)}">${escapeHtml(formatTierBadge(g.tier))}</span>
       </div>
-      <div class="guideline-title-group">
-        <div class="guideline-title">${escapeHtml(item.name)}</div>
-        <div class="guideline-role-badge">${escapeHtml(item.role)}</div>
+      <p class="tier-guide-bestfor">${escapeHtml(g.bestFor)}</p>
+      <div class="tier-guide-examples">
+        ${g.examples.map((ex) => `
+          <button type="button" class="tier-example-chip" data-try-prompt="${escapeHtml(ex)}" data-tier="${escapeHtml(g.tier)}">${escapeHtml(ex)}</button>
+        `).join("")}
       </div>
-      <p class="guideline-desc">${escapeHtml(item.desc)}</p>
-      <div class="guideline-cost-profile">
-        <span class="cost-stat">Pricing: <strong>${item.inPrice}</strong> in / <strong class="highlight">${item.outPrice}</strong> out</span>
-        <span class="cost-sep">·</span>
-        <span class="cost-stat">Latency: <strong>${item.latency}</strong></span>
-        <span class="cost-sep">·</span>
-        <span class="cost-stat">Context: <strong>${item.context}</strong> tokens</span>
-      </div>
-    </div>
+    </article>
   `).join("");
 }
 
-/**
- * Fetches dynamic models from /api/models, updates KPI counters, renders the specifications table,
- * and renders the 7 tier guidelines cards.
- * @returns {Promise<void>}
- */
-async function loadRegistryModels() {
-  const tbody = document.getElementById("registry-table-body");
-  const refreshBtn = document.getElementById("refresh-registry-btn");
+export function renderProviderPingStrip(providers) {
+  const strip = $("provider-ping-strip");
+  if (!strip) return;
+  const entries = Array.isArray(providers)
+    ? providers
+    : Object.entries(providers || {})
+        .filter(([name, info]) => name !== "overall_status" && info && typeof info === "object")
+        .map(([name, info]) => ({ name, ...info }));
 
-  if (refreshBtn) {
-    refreshBtn.classList.add("is-loading", "spinning");
+  if (!entries.length) {
+    strip.innerHTML = `<span class="text-muted">Configure provider API keys in Settings to activate live endpoints.</span>`;
+    return;
   }
 
+  strip.innerHTML = entries.map((p) => {
+    const provName = p.name || p.provider || "provider";
+    const provKey = String(p.provider || p.name || "").toLowerCase();
+    const statusRaw = String(p.status || "").toLowerCase();
+    const ok = Boolean(
+      statusRaw === "connected"
+      || p.available === true
+      || p.configured === true
+      || p.healthy === true
+      || p.ok === true
+      || statusRaw === "ok"
+      || statusRaw === "healthy"
+    );
+    const lat = p.latency_ms ? ` · ${Math.round(p.latency_ms)} ms` : "";
+    const statusText = ok
+      ? `Connected${lat}`
+      : (statusRaw === "error" ? "Error" : (statusRaw === "disabled" ? "Disabled" : "Key needed"));
+    const dotCls = ok ? "ok" : (statusRaw === "error" ? "err" : "warn");
+    return `
+      <span class="provider-pill" data-provider-pill="${escapeHtml(provKey)}">
+        <span class="status-dot ${dotCls}"></span>
+        <span>${escapeHtml(provName)}</span>
+        <span class="text-muted" data-provider-status>${escapeHtml(statusText)}</span>
+        <button type="button" class="provider-ping-btn" data-ping-provider="${escapeHtml(provKey)}" aria-label="Ping ${escapeHtml(provName)}">Ping</button>
+      </span>`;
+  }).join("");
+}
+
+export async function checkProviderHealth() {
   try {
-    const [modelsSettled, healthSettled] = await Promise.allSettled([
-      fetchWithFallback("/api/models").then(r => r.ok ? r.json() : null),
-      checkProviderHealth()
-    ]);
-
-    const data = modelsSettled.status === "fulfilled" ? modelsSettled.value : null;
-    const healthData = healthSettled.status === "fulfilled" ? healthSettled.value : null;
-
-    const models = (data && Array.isArray(data.models) && data.models.length > 0)
-      ? data.models
-      : CANONICAL_FALLBACK_MODELS;
-
-    updateRegistrySummaryMetrics(models);
-    renderProviderPingStrip(healthData);
-    renderRegistryTable(models, healthData);
-    renderTierGuidelines();
-  } catch (err) {
-    console.warn("[ModelRegistry] Failed to fetch live models from backend, applying canonical fallback:", err);
-
-    // Apply fallback models gracefully so UI remains fully functional and informative
-    updateRegistrySummaryMetrics(CANONICAL_FALLBACK_MODELS);
-    renderProviderPingStrip(null);
-    renderRegistryTable(CANONICAL_FALLBACK_MODELS, null);
-    renderTierGuidelines();
-
-    if (tbody && (!tbody.children || tbody.children.length === 0)) {
-      tbody.innerHTML = `<tr><td colspan="10" class="empty-state">Backend unreachable. Showing calibrated defaults.</td></tr>`;
-    }
-  } finally {
-    if (refreshBtn) {
-      // Allow fluid spring animation to finish visually
-      setTimeout(() => {
-        refreshBtn.classList.remove("is-loading", "spinning");
-      }, 400);
-    }
+    const data = await fetchProvidersHealth();
+    const list = data?.providers || data || [];
+    AppStore.providersHealth = list;
+    renderProviderPingStrip(list);
+    return list;
+  } catch {
+    renderProviderPingStrip([]);
+    return [];
   }
 }
 
-/**
- * Binds the refresh button (#refresh-registry-btn) and initializes the Model Registry view.
- */
-function setupModelRegistryView() {
-  const refreshBtn = document.getElementById("refresh-registry-btn");
-  if (!refreshBtn) return;
+export async function loadRegistryModels() {
+  let list = CANONICAL_FALLBACK_MODELS;
+  try {
+    const [modelsRes, matrixRes] = await Promise.allSettled([
+      fetchModels(),
+      fetchBenchmarkMatrix(),
+    ]);
 
-  // Avoid duplicate listeners
-  if (refreshBtn.dataset.bound === "true") return;
-  refreshBtn.dataset.bound = "true";
+    const matrixRows = matrixRes.status === "fulfilled" && Array.isArray(matrixRes.value?.matrix)
+      ? matrixRes.value.matrix
+      : [];
+    if (matrixRes.status === "fulfilled" && matrixRes.value) {
+      AppStore.benchmarkMatrix = matrixRes.value;
+    }
+    const matrixById = new Map();
+    for (const row of matrixRows) {
+      if (row?.model_id) matrixById.set(row.model_id, row);
+    }
 
-  refreshBtn.addEventListener("click", async () => {
-    try {
-      await loadRegistryModels();
-      notifyToast("Model registry catalog synchronized", "success");
-    } catch (e) {
-      notifyToast("Failed to refresh catalog", "error");
+    const modelsData = modelsRes.status === "fulfilled" ? modelsRes.value : null;
+    const raw = Array.isArray(modelsData) ? modelsData : (modelsData?.models || []);
+    if (raw.length) {
+      list = raw.map((m) => {
+        const tierKey = normalizeTierKey(m.tier);
+        const fb = CANONICAL_FALLBACK_MODELS.find(
+          (c) => (m.endpoint_model && c.id.includes(m.endpoint_model))
+            || (m.model_id && c.id === m.model_id)
+            || normalizeTierKey(c.tier) === tierKey
+        ) || {};
+        const mx = matrixById.get(m.model_id) || matrixById.get(m.id) || {};
+        return {
+          ...fb,
+          ...mx,
+          ...m,
+          id: m.id || m.model_id || fb.id,
+          name: shortModelName(m.endpoint_model || m.name || mx.name || fb.name),
+          quality_score: m.quality_score ?? m.quality ?? mx.quality ?? fb.quality_score ?? 0.85,
+          input_price_per_1m: m.input_price_per_1m ?? m.input_price_per_mtok ?? m.input_cost_per_1m ?? mx.input_price_per_mtok ?? fb.input_price_per_1m ?? 0,
+          output_price_per_1m: m.output_price_per_1m ?? m.output_price_per_mtok ?? m.output_cost_per_1m ?? mx.output_price_per_mtok ?? fb.output_price_per_1m ?? 0,
+          avg_latency_ms: m.avg_latency_ms ?? m.expected_latency_ms ?? m.latency_ms ?? mx.expected_latency_ms ?? fb.avg_latency_ms ?? 0,
+          max_context_tokens: m.max_context_tokens ?? m.context_window ?? mx.context_window ?? fb.max_context_tokens ?? 131072,
+        };
+      });
+    } else if (matrixRows.length) {
+      list = matrixRows.map((mx) => {
+        const tierKey = normalizeTierKey(mx.tier);
+        const fb = CANONICAL_FALLBACK_MODELS.find((c) => normalizeTierKey(c.tier) === tierKey) || {};
+        return {
+          ...fb,
+          ...mx,
+          id: mx.model_id || fb.id,
+          name: shortModelName(mx.name || fb.name || mx.model_id),
+          quality_score: mx.quality ?? fb.quality_score ?? 0.85,
+          input_price_per_1m: mx.input_price_per_mtok ?? fb.input_price_per_1m ?? 0,
+          output_price_per_1m: mx.output_price_per_mtok ?? fb.output_price_per_1m ?? 0,
+          avg_latency_ms: mx.expected_latency_ms ?? fb.avg_latency_ms ?? 0,
+          max_context_tokens: mx.context_window ?? fb.max_context_tokens ?? 131072,
+        };
+      });
+    }
+  } catch {
+    // Fallback list matches backend registry verbatim
+  }
+  AppStore.models = list;
+  updateRegistrySummaryMetrics(list);
+  renderRegistryTable(list);
+  renderTierGuidelines();
+  return list;
+}
+
+const TIER_STRATEGY_HINT = {
+  tier_1: "lowest_cost",
+  tier_2: "fastest",
+  tier_3: "balanced",
+  tier_4: "balanced",
+  tier_5: "highest_quality",
+  tier_6: "highest_quality",
+};
+
+let _wired = false;
+export function setupModelRegistryView() {
+  if (_wired || typeof document === "undefined") return;
+  _wired = true;
+
+  $("refresh-registry-btn")?.addEventListener("click", async () => {
+    await Promise.all([loadRegistryModels(), checkProviderHealth()]);
+    showToast("Model catalog refreshed", "info");
+  });
+
+  $("view-registry")?.addEventListener("click", async (e) => {
+    const pingBtn = e.target.closest("[data-ping-provider]");
+    if (pingBtn) {
+      const prov = pingBtn.getAttribute("data-ping-provider");
+      if (!prov) return;
+      pingBtn.disabled = true;
+      const prevLabel = pingBtn.textContent;
+      pingBtn.textContent = "Pinging...";
+      try {
+        const res = await testProviderConnection(prov);
+        const ok = Boolean(res?.ok || res?.connected || res?.status === "connected" || res?.status === "ok");
+        const pill = pingBtn.closest("[data-provider-pill]");
+        const dot = pill?.querySelector(".status-dot");
+        const statusSpan = pill?.querySelector("[data-provider-status]");
+        if (dot) dot.className = `status-dot ${ok ? "ok" : "err"}`;
+        if (statusSpan) {
+          statusSpan.textContent = ok
+            ? `Connected${res?.latency_ms ? ` · ${Math.round(res.latency_ms)} ms` : ""}`
+            : (res?.message || "Connection failed");
+        }
+        showToast(
+          ok
+            ? `${prov} connected${res?.latency_ms ? ` (${Math.round(res.latency_ms)} ms)` : ""}`
+            : (res?.message || `${prov} ping failed`),
+          ok ? "success" : "error"
+        );
+      } catch (err) {
+        showToast(err?.message || `Failed to ping ${prov}`, "error");
+      } finally {
+        pingBtn.disabled = false;
+        pingBtn.textContent = prevLabel || "Ping";
+      }
+      return;
+    }
+
+    const tryBtn = e.target.closest("[data-try-prompt]");
+    if (!tryBtn) return;
+    const prompt = tryBtn.getAttribute("data-try-prompt");
+    const tier = tryBtn.getAttribute("data-tier") || null;
+    const strategy = tier ? (TIER_STRATEGY_HINT[normalizeTierKey(tier)] || "balanced") : undefined;
+    if (prompt) {
+      emitAppEvent("composer:prefill", { prompt, tier, strategy, newSession: true });
     }
   });
 
-  // Ensure guidelines are populated immediately on setup
-  renderTierGuidelines();
-}
-
-// Global browser window attachment for non-bundled scripts and compatibility
-if (typeof window !== "undefined") {
-  window.setupModelRegistryView = setupModelRegistryView;
-  window.loadRegistryModels = loadRegistryModels;
-  window.renderRegistryTable = renderRegistryTable;
-  window.renderProviderPingStrip = renderProviderPingStrip;
-  window.checkProviderHealth = checkProviderHealth;
-  window.renderTierGuidelines = renderTierGuidelines;
-  window.updateRegistrySummaryMetrics = updateRegistrySummaryMetrics;
-  window.ModelRegistry = {
-    setupModelRegistryView,
-    loadRegistryModels,
-    renderRegistryTable,
-    renderProviderPingStrip,
-    checkProviderHealth,
-    renderTierGuidelines,
-    updateRegistrySummaryMetrics,
-    CANONICAL_FALLBACK_MODELS,
-    TIER_GUIDELINE_DATA
+  const refreshFocus = () => {
+    renderRegistryTable(AppStore.models);
+    renderTierGuidelines();
   };
+  subscribeStore("focusedTier", refreshFocus);
+  subscribeStore("focusedModelId", refreshFocus);
+  subscribeStore("activeView", ({ value }) => {
+    if (value === "registry") scrollToFocusedRegistryRow();
+  });
 }
-
-if (typeof globalThis !== "undefined") {
-  globalThis.setupModelRegistryView = setupModelRegistryView;
-  globalThis.loadRegistryModels = loadRegistryModels;
-  globalThis.renderProviderPingStrip = renderProviderPingStrip;
-}
-
-export {
-  setupModelRegistryView,
-  loadRegistryModels,
-  renderRegistryTable,
-  renderProviderPingStrip,
-  checkProviderHealth,
-  renderTierGuidelines,
-  updateRegistrySummaryMetrics,
-  CANONICAL_FALLBACK_MODELS,
-  TIER_GUIDELINE_DATA
-};
-
-export default {
-  setupModelRegistryView,
-  loadRegistryModels,
-  renderRegistryTable,
-  renderProviderPingStrip,
-  checkProviderHealth,
-  renderTierGuidelines,
-  updateRegistrySummaryMetrics
-};

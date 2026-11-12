@@ -1,707 +1,526 @@
 /**
- * Smart LLM Switcher — Sidebar Component Controller
- * Implements Apple Human Interface Guidelines & macOS Big Sur / Sonoma design
- *
- * Responsibilities:
- * - Collapsible Apple icon rail & fluid spring motion transitions
- * - Mobile responsive drawer overlay with translucent backdrop blur
- * - Multi-session conversation list rendering & instant search filtering
- * - Session inline renaming and safe deletion
- * - System-level keyboard shortcuts (Cmd/Ctrl+B, Cmd/Ctrl+N, Cmd/Ctrl+,, Cmd/Ctrl+K, '/', Esc)
+ * @file sidebar.js
+ * @description Sidebar Navigation, Conversation Filtering, Inline Rename/Delete + Undo,
+ * and Apple-Design Velocity-Projected Mobile Swipe Drawer.
  */
 
-// Module-level registry for active callbacks and manager reference
-let _activeSessionManager = null;
-let _onNewChatCallback = null;
-let _onSwitchSessionCallback = null;
-let _onToggleThemeCallback = null;
-let _onOpenSettingsCallback = null;
-let _keyboardShortcutsInitialized = false;
+import { $, $$, escapeHtml, showToast } from "./utils.js";
+import { AppStore } from "./store.js";
 
-/**
- * Checks whether the current viewport is in mobile drawer range (<= 768px).
- * @returns {boolean}
- */
-export const isMobile = () => typeof window !== "undefined" && window.innerWidth <= 768;
+export const isMobile = () => typeof window !== "undefined" && window.innerWidth <= 900;
 
-/**
- * Escapes unsafe characters for secure DOM rendering.
- * @param {string} str - Raw string.
- * @returns {string} Escaped HTML string.
- */
-function escapeHtml(str) {
-  if (str === null || str === undefined) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+let _sessionManager = null;
+let _onNewChat = null;
+let _onSwitchSession = null;
+let _onToggleTheme = null;
+let _onOpenSettings = null;
+let _onOpenPalette = null;
+let _onSwitchView = null;
+let _onStopGeneration = null;
+let _editingSessionId = null;
+let _confirmDeleteId = null;
+let _swipeWired = false;
+let _shortcutsWired = false;
+let _sidebarWired = false;
+
+function rubberband(offset, max, resistance = 0.35) {
+  if (offset <= 0) return Math.max(offset * resistance, -48);
+  if (offset <= max) return offset;
+  return max + (offset - max) * resistance;
 }
 
-/**
- * Helper to get element by ID.
- * @param {string} id - Element ID.
- * @returns {HTMLElement|null}
- */
-function $(id) {
-  return document.getElementById(id);
+function project(velocityPxPerMs, decelSeconds = 0.16) {
+  return velocityPxPerMs * decelSeconds * 1000;
 }
 
-/**
- * Initializes sidebar controls, event bindings, and keyboard shortcuts.
- *
- * @param {Object} [sessionManager] - The SessionManager instance.
- * @param {Function} [onNewChat] - Callback triggered when starting a new chat.
- * @param {Function} [onSwitchSession] - Callback triggered when switching sessions (sessionId, session).
- * @param {Function} [onToggleTheme] - Callback triggered when toggling dark/light theme.
- * @param {Function} [onOpenSettings] - Callback triggered when opening settings modal.
- */
-export function setupSidebarControls(
+export function openMobileSidebar() {
+  const sidebar = $("sidebar");
+  const backdrop = $("sidebar-backdrop");
+  const mainCanvas = $("main-canvas");
+  if (!sidebar) return;
+  sidebar.style.transform = "";
+  sidebar.classList.add("mobile-open");
+  if (backdrop) backdrop.classList.add("open");
+  if (mainCanvas) mainCanvas.inert = true;
+  $("sidebar-open-btn")?.setAttribute("aria-expanded", "true");
+}
+
+export function closeMobileSidebar() {
+  const sidebar = $("sidebar");
+  const backdrop = $("sidebar-backdrop");
+  const mainCanvas = $("main-canvas");
+  if (!sidebar) return;
+  sidebar.style.transform = "";
+  sidebar.classList.remove("mobile-open");
+  if (backdrop) backdrop.classList.remove("open");
+  if (mainCanvas) mainCanvas.inert = false;
+  $("sidebar-open-btn")?.setAttribute("aria-expanded", "false");
+}
+
+export function toggleDesktopSidebar() {
+  const layout = $("app-layout");
+  if (!layout) return;
+  if (isMobile()) {
+    const isOpen = $("sidebar")?.classList.contains("mobile-open");
+    if (isOpen) closeMobileSidebar();
+    else openMobileSidebar();
+    return;
+  }
+  layout.classList.toggle("sidebar-collapsed");
+}
+
+function setupSwipeDrawer() {
+  if (_swipeWired || typeof document === "undefined") return;
+  const sidebar = $("sidebar");
+  const backdrop = $("sidebar-backdrop");
+  if (!sidebar) return;
+  _swipeWired = true;
+
+  let tracking = false;
+  let mode = null; // "open" | "close"
+  let startX = 0;
+  let startY = 0;
+  let lastX = 0;
+  let lastT = 0;
+  let velocity = 0;
+  let drawerWidth = 300;
+  let lockedAxis = false;
+
+  const resetTransform = () => {
+    sidebar.classList.remove("is-dragging");
+    sidebar.style.transform = "";
+  };
+
+  // Edge swipe from left 24px on document
+  document.addEventListener("pointerdown", (e) => {
+    if (!isMobile()) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    const isOpen = sidebar.classList.contains("mobile-open");
+    if (!isOpen && e.clientX <= 24) {
+      tracking = true;
+      mode = "open";
+    } else if (isOpen && (e.target === backdrop || sidebar.contains(e.target))) {
+      tracking = true;
+      mode = "close";
+    } else {
+      return;
+    }
+    drawerWidth = sidebar.getBoundingClientRect().width || 300;
+    startX = e.clientX;
+    startY = e.clientY;
+    lastX = startX;
+    lastT = performance.now();
+    velocity = 0;
+    lockedAxis = false;
+  });
+
+  document.addEventListener("pointermove", (e) => {
+    if (!tracking || !isMobile()) return;
+    const dx = e.clientX - startX;
+    const dy = e.clientY - startY;
+    if (!lockedAxis) {
+      if (Math.abs(dy) > Math.abs(dx) + 6) {
+        tracking = false;
+        resetTransform();
+        return;
+      }
+      if (Math.abs(dx) > 8) {
+        lockedAxis = true;
+        sidebar.classList.add("is-dragging");
+        try { sidebar.setPointerCapture?.(e.pointerId); } catch {}
+      } else {
+        return;
+      }
+    }
+
+    const now = performance.now();
+    const dt = Math.max(8, now - lastT);
+    velocity = (e.clientX - lastX) / dt;
+    lastX = e.clientX;
+    lastT = now;
+
+    if (mode === "open") {
+      const pos = Math.min(0, -drawerWidth + rubberband(dx, drawerWidth));
+      sidebar.style.transform = `translateX(${pos}px)`;
+    } else {
+      const clamped = Math.min(0, Math.max(-drawerWidth * 1.15, dx));
+      sidebar.style.transform = `translateX(${clamped}px)`;
+    }
+  });
+
+  const endSwipe = (e) => {
+    if (!tracking) return;
+    tracking = false;
+    resetTransform();
+    if (!lockedAxis) return;
+    const dx = (e.clientX ?? lastX) - startX;
+    const projected = dx + project(velocity);
+    if (mode === "open") {
+      if (projected > drawerWidth * 0.42) openMobileSidebar();
+      else closeMobileSidebar();
+    } else {
+      if (projected < -drawerWidth * 0.35) closeMobileSidebar();
+      else openMobileSidebar();
+    }
+  };
+
+  document.addEventListener("pointerup", endSwipe);
+  document.addEventListener("pointercancel", endSwipe);
+}
+
+function getDateBucket(ts) {
+  if (!ts) return "Older";
+  const now = new Date();
+  const d = new Date(ts);
+  const startToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const diffDays = (startToday - new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime()) / 86400000;
+  if (diffDays <= 0) return "Today";
+  if (diffDays <= 1) return "Yesterday";
+  if (diffDays <= 7) return "Previous 7 days";
+  return "Older";
+}
+
+export function renderSessionList(filterText = null) {
+  const listEl = $("session-list");
+  const countEl = $("sessions-count-badge");
+  const searchInput = $("session-search-input");
+  if (!listEl || !_sessionManager) return;
+
+  const query = (filterText !== null ? filterText : searchInput?.value || "").trim().toLowerCase();
+  const all = _sessionManager.getAll();
+  const active = _sessionManager.getActive();
+  if (countEl) countEl.textContent = String(all.length);
+
+  const filtered = query
+    ? all.filter((s) => (s.title || "").toLowerCase().includes(query))
+    : all;
+
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="empty-cell">${query ? "No matching conversations" : "No conversations yet"}</div>`;
+    return;
+  }
+
+  let html = "";
+  let lastBucket = null;
+
+  for (const s of filtered) {
+    const bucket = getDateBucket(s.updatedAt || s.createdAt);
+    if (bucket !== lastBucket) {
+      lastBucket = bucket;
+      html += `<div class="session-group-label">${escapeHtml(bucket)}</div>`;
+    }
+
+    const isActive = active && s.id === active.id;
+    if (_confirmDeleteId === s.id) {
+      html += `
+        <div class="session-confirm-row" role="listitem">
+          <span>Delete "${escapeHtml((s.title || "Chat").slice(0, 18))}"?</span>
+          <div class="inline-confirm-actions">
+            <button type="button" class="btn-danger-ghost btn-sm" data-confirm-del="${escapeHtml(s.id)}">Delete</button>
+            <button type="button" class="btn-ghost btn-sm" data-cancel-del="1">Cancel</button>
+          </div>
+        </div>`;
+      continue;
+    }
+
+    if (_editingSessionId === s.id) {
+      html += `
+        <div class="session-item${isActive ? " active" : ""}" role="listitem" data-session-id="${escapeHtml(s.id)}">
+          <input type="text" class="session-rename-input" value="${escapeHtml(s.title)}" data-rename-input="${escapeHtml(s.id)}" aria-label="Rename conversation" />
+        </div>`;
+      continue;
+    }
+
+    const msgCount = Array.isArray(s.messages) ? s.messages.length : 0;
+    html += `
+      <div class="session-item${isActive ? " active" : ""}" role="listitem" tabindex="0" data-session-id="${escapeHtml(s.id)}">
+        <div class="session-item-main">
+          <div class="session-item-title">${escapeHtml(s.title || "New Conversation")}</div>
+          <div class="session-item-meta"><span>${msgCount} ${msgCount === 1 ? "msg" : "msgs"}</span></div>
+        </div>
+        <div class="session-item-actions">
+          <button type="button" class="session-action-btn" data-action="rename" data-id="${escapeHtml(s.id)}" title="Rename conversation" aria-label="Rename conversation">Edit</button>
+          <button type="button" class="session-action-btn danger" data-action="delete" data-id="${escapeHtml(s.id)}" title="Delete conversation" aria-label="Delete conversation">&times;</button>
+        </div>
+      </div>`;
+  }
+
+  listEl.innerHTML = html;
+
+  if (_editingSessionId) {
+    const inp = listEl.querySelector(`[data-rename-input="${_editingSessionId}"]`);
+    if (inp) {
+      inp.focus();
+      inp.select();
+    }
+  }
+}
+
+export function updateActiveSessionHeader(session) {
+  const titleEl = $("active-session-title");
+  if (titleEl) {
+    titleEl.textContent = session?.title || "New Conversation";
+  }
+}
+
+function wireKeyboardShortcuts() {
+  if (_shortcutsWired || typeof document === "undefined") return;
+  _shortcutsWired = true;
+  document.addEventListener("keydown", (e) => {
+    const mod = e.metaKey || e.ctrlKey;
+    const tag = (document.activeElement?.tagName || "").toLowerCase();
+    const isTyping = tag === "input" || tag === "textarea" || tag === "select";
+
+    if (mod && e.key.toLowerCase() === "k") {
+      e.preventDefault();
+      _onOpenPalette?.();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "b") {
+      e.preventDefault();
+      toggleDesktopSidebar();
+      return;
+    }
+    if (mod && e.key.toLowerCase() === "n") {
+      e.preventDefault();
+      _onNewChat?.();
+      return;
+    }
+    if (mod && e.key === ",") {
+      e.preventDefault();
+      _onOpenSettings?.();
+      return;
+    }
+    if (e.key === "/" && !isTyping && !mod) {
+      e.preventDefault();
+      $("query-input")?.focus();
+      return;
+    }
+    if (e.key === "Escape") {
+      if (AppStore.isStreaming && typeof _onStopGeneration === "function") {
+        e.preventDefault();
+        _onStopGeneration();
+      }
+      closeMobileSidebar();
+      $("limits-popover")?.classList.add("hidden");
+      $("limits-popover-btn")?.setAttribute("aria-expanded", "false");
+      $("clear-chats-menu")?.classList.add("hidden");
+    }
+  });
+}
+
+export function setupSidebarControls({
   sessionManager,
   onNewChat,
   onSwitchSession,
   onToggleTheme,
-  onOpenSettings
-) {
-  _activeSessionManager = sessionManager || (typeof window !== "undefined" ? window.sessionManager : null);
-  _onNewChatCallback = onNewChat;
-  _onSwitchSessionCallback = onSwitchSession;
-  _onToggleThemeCallback = onToggleTheme;
-  _onOpenSettingsCallback = onOpenSettings;
+  onOpenSettings,
+  onOpenPalette,
+  onSwitchView,
+  onStopGeneration,
+}) {
+  _sessionManager = sessionManager;
+  _onNewChat = onNewChat;
+  _onSwitchSession = onSwitchSession;
+  _onToggleTheme = onToggleTheme;
+  _onOpenSettings = onOpenSettings;
+  _onOpenPalette = onOpenPalette;
+  _onSwitchView = onSwitchView;
+  _onStopGeneration = onStopGeneration;
 
-  const sidebar = $("sidebar");
-  const sidebarBackdrop = $("sidebar-backdrop");
-  const collapseBtn = $("sidebar-collapse-btn");
-  const openBtn = $("sidebar-open-btn");
-  const newChatBtn = $("new-chat-btn");
-  const themeToggleBtn = $("theme-toggle-btn");
-  const openSettingsBtn = $("open-settings-btn");
-  const clearAllBtn = $("clear-all-sessions-btn");
+  if (_sidebarWired || typeof document === "undefined") {
+    renderSessionList();
+    return;
+  }
+  _sidebarWired = true;
+
+  setupSwipeDrawer();
+  wireKeyboardShortcuts();
+
+  if (typeof window !== "undefined") {
+    window.addEventListener("resize", () => {
+      if (!isMobile() && $("sidebar")?.classList.contains("mobile-open")) {
+        closeMobileSidebar();
+      }
+    });
+  }
+
+  $("sidebar-collapse-btn")?.addEventListener("click", toggleDesktopSidebar);
+  $("sidebar-open-btn")?.addEventListener("click", openMobileSidebar);
+  $("sidebar-backdrop")?.addEventListener("click", closeMobileSidebar);
+
+  $("new-chat-btn")?.addEventListener("click", () => {
+    _onNewChat?.();
+    if (isMobile()) closeMobileSidebar();
+  });
+
+  $("theme-toggle-btn")?.addEventListener("click", () => _onToggleTheme?.());
+  $("open-settings-btn")?.addEventListener("click", (e) => _onOpenSettings?.(e.currentTarget));
+
+  $$(".sidebar-nav-item[data-view]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const view = btn.getAttribute("data-view");
+      if (view) _onSwitchView?.(view);
+      if (isMobile()) closeMobileSidebar();
+    });
+  });
+
   const searchInput = $("session-search-input");
   const clearSearchBtn = $("clear-search-btn");
-
-  // 1. New Conversation Button
-  if (newChatBtn) {
-    newChatBtn.addEventListener("click", () => {
-      handleNewConversation();
-    });
-  }
-
-  // 2. Sidebar Collapse / Expand (Desktop Icon Rail)
-  if (collapseBtn) {
-    collapseBtn.addEventListener("click", () => {
-      toggleSidebarCollapse();
-    });
-  }
-
-  // 3. Sidebar Open Button (Mobile Drawer & Collapsed Desktop Header)
-  if (openBtn) {
-    openBtn.addEventListener("click", () => {
-      handleSidebarOpenToggle();
-    });
-  }
-
-  // 4. Mobile Backdrop Dismissal
-  if (sidebarBackdrop) {
-    sidebarBackdrop.addEventListener("click", () => {
-      closeMobileDrawer();
-    });
-  }
-
-  // 4b. Apple 1:1 Direct Manipulation Touch Swipe to Dismiss Drawer on Mobile
-  if (sidebar) {
-    let touchStartX = 0;
-    let touchStartY = 0;
-    let isSwiping = false;
-
-    sidebar.addEventListener(
-      "touchstart",
-      (e) => {
-        if (!isMobile() || !sidebar.classList.contains("mobile-open")) return;
-        const touch = e.touches[0];
-        touchStartX = touch.clientX;
-        touchStartY = touch.clientY;
-        isSwiping = false;
-      },
-      { passive: true }
-    );
-
-    sidebar.addEventListener(
-      "touchmove",
-      (e) => {
-        if (!isMobile() || !sidebar.classList.contains("mobile-open")) return;
-        const touch = e.touches[0];
-        const deltaX = touch.clientX - touchStartX;
-        const deltaY = touch.clientY - touchStartY;
-
-        // If predominantly horizontal drag to the left
-        if (deltaX < -8 && Math.abs(deltaX) > Math.abs(deltaY)) {
-          isSwiping = true;
-          sidebar.style.transform = `translateX(${deltaX}px)`;
-        }
-      },
-      { passive: true }
-    );
-
-    sidebar.addEventListener(
-      "touchend",
-      (e) => {
-        if (!isMobile() || !isSwiping) return;
-        isSwiping = false;
-        const touch = e.changedTouches[0];
-        const deltaX = touch.clientX - touchStartX;
-        sidebar.style.transform = "";
-
-        // Dismiss if dragged left past 50px threshold
-        if (deltaX < -50) {
-          closeMobileDrawer();
-        }
-      },
-      { passive: true }
-    );
-  }
-
-  // 5. Theme Toggle Button
-  if (themeToggleBtn) {
-    themeToggleBtn.addEventListener("click", () => {
-      handleThemeToggle();
-    });
-  }
-
-  // 6. Settings Button
-  if (openSettingsBtn) {
-    openSettingsBtn.addEventListener("click", () => {
-      handleOpenSettings();
-    });
-  }
-
-  // 7. Clear All Sessions
-  if (clearAllBtn) {
-    clearAllBtn.addEventListener("click", () => {
-      handleClearAllSessions();
-    });
-  }
-
-  // 8. Session Search Filter
   if (searchInput) {
     searchInput.addEventListener("input", () => {
-      const q = (searchInput.value || "").trim().toLowerCase();
-      if (q.length > 0) {
-        clearSearchBtn?.classList.remove("hidden");
-      } else {
-        clearSearchBtn?.classList.add("hidden");
-      }
-      renderSidebarSessions(_activeSessionManager, q);
+      const val = searchInput.value;
+      clearSearchBtn?.classList.toggle("hidden", !val);
+      renderSessionList(val);
     });
   }
-
-  if (clearSearchBtn) {
-    clearSearchBtn.addEventListener("click", () => {
-      if (searchInput) searchInput.value = "";
+  clearSearchBtn?.addEventListener("click", () => {
+    if (searchInput) {
+      searchInput.value = "";
       clearSearchBtn.classList.add("hidden");
-      renderSidebarSessions(_activeSessionManager, "");
-      searchInput?.focus();
-    });
-  }
+      renderSessionList("");
+    }
+  });
 
-  // 9. Navigation View Items — Close Mobile Drawer on Navigation
-  const navItems = document.querySelectorAll(".sidebar-nav-item");
-  navItems.forEach((item) => {
-    item.addEventListener("click", () => {
-      if (isMobile()) {
-        closeMobileDrawer();
-      }
+  // Inline Clear Chats Menu (replaces native confirm())
+  const clearBtn = $("clear-all-sessions-btn");
+  const clearMenu = $("clear-chats-menu");
+  clearBtn?.addEventListener("click", () => clearMenu?.classList.toggle("hidden"));
+  $("cancel-clear-all-btn")?.addEventListener("click", () => clearMenu?.classList.add("hidden"));
+
+  $("clear-old-sessions-btn")?.addEventListener("click", () => {
+    clearMenu?.classList.add("hidden");
+    const prevAll = JSON.parse(JSON.stringify(_sessionManager.getAll()));
+    const prevActive = _sessionManager.activeSessionId;
+    const removed = _sessionManager.deleteOtherSessions();
+    renderSessionList();
+    if (removed.length) {
+      showToast(`Removed ${removed.length} older chat${removed.length === 1 ? "" : "s"}`, "info", {
+        actionLabel: "Undo",
+        onAction: () => {
+          _sessionManager.restoreAllSessions(prevAll, prevActive);
+          renderSessionList();
+        },
+      });
+    } else {
+      showToast("No other conversations to clear", "info");
+    }
+  });
+
+  $("confirm-clear-all-btn")?.addEventListener("click", () => {
+    clearMenu?.classList.add("hidden");
+    const prevAll = JSON.parse(JSON.stringify(_sessionManager.getAll()));
+    const prevActive = _sessionManager.activeSessionId;
+    const fresh = _sessionManager.clearAll();
+    renderSessionList();
+    _onSwitchSession?.(fresh.id, fresh);
+    showToast("Cleared all conversations", "info", {
+      actionLabel: "Undo",
+      onAction: () => {
+        _sessionManager.restoreAllSessions(prevAll, prevActive);
+        const restored = _sessionManager.getActive();
+        renderSessionList();
+        if (restored) _onSwitchSession?.(restored.id, restored);
+      },
     });
   });
 
-  // 10. Global Apple HIG Keyboard Shortcuts
-  if (!_keyboardShortcutsInitialized) {
-    setupKeyboardShortcuts(
-      handleNewConversation,
-      handleOpenSettings,
-      () => $("query-input")?.focus()
-    );
-    _keyboardShortcutsInitialized = true;
-  }
-}
+  const listEl = $("session-list");
+  if (listEl) {
+    listEl.addEventListener("click", (e) => {
+      const confirmDel = e.target.closest("[data-confirm-del]");
+      if (confirmDel) {
+        const id = confirmDel.getAttribute("data-confirm-del");
+        const { removed, idx } = _sessionManager.deleteSession(id);
+        _confirmDeleteId = null;
+        const active = _sessionManager.getActive();
+        AppStore.activeSessionId = active?.id || null;
+        renderSessionList();
+        if (active) _onSwitchSession?.(active.id, active);
+        if (removed) {
+          showToast(`Deleted "${removed.title}"`, "info", {
+            actionLabel: "Undo",
+            onAction: () => {
+              const restored = _sessionManager.restoreSessionSnapshot(removed, idx);
+              if (restored) _onSwitchSession?.(restored.id, restored);
+              renderSessionList();
+            },
+          });
+        }
+        return;
+      }
 
-/**
- * Handles new conversation creation with fallback routing.
- */
-export function handleNewConversation() {
-  if (typeof _onNewChatCallback === "function") {
-    _onNewChatCallback();
-    return;
-  }
+      if (e.target.closest("[data-cancel-del]")) {
+        _confirmDeleteId = null;
+        renderSessionList();
+        return;
+      }
 
-  const manager = _activeSessionManager || (typeof window !== "undefined" ? window.sessionManager : null);
-  if (manager && typeof manager.createSession === "function") {
-    manager.createSession("New Conversation", true);
-    renderSidebarSessions(manager);
-    if (typeof window !== "undefined" && typeof window.renderActiveSessionMessages === "function") {
-      window.renderActiveSessionMessages();
-    }
-    if (typeof window !== "undefined" && typeof window.switchView === "function") {
-      window.switchView("chat");
-    }
-  }
-
-  // Close mobile drawer if open
-  if (isMobile()) {
-    closeMobileDrawer();
-  }
-
-  // Focus input
-  const queryInput = $("query-input");
-  if (queryInput) {
-    queryInput.focus();
-  }
-}
-
-/**
- * Toggles desktop collapsed icon rail state.
- */
-export function toggleSidebarCollapse() {
-  const sidebar = $("sidebar");
-  if (!sidebar) return;
-
-  sidebar.classList.toggle("collapsed");
-  const isCollapsed = sidebar.classList.contains("collapsed");
-  const collapseBtn = $("sidebar-collapse-btn");
-
-  if (collapseBtn) {
-    collapseBtn.setAttribute("aria-expanded", isCollapsed ? "false" : "true");
-    collapseBtn.setAttribute(
-      "title",
-      isCollapsed ? "Expand Sidebar [Ctrl+B]" : "Collapse Sidebar [Ctrl+B]"
-    );
-  }
-}
-
-/**
- * Handles opening/toggling the sidebar depending on screen size.
- */
-export function handleSidebarOpenToggle() {
-  const sidebar = $("sidebar");
-  const backdrop = $("sidebar-backdrop");
-  if (!sidebar) return;
-
-  if (!isMobile()) {
-    // Desktop: uncollapse icon rail
-    sidebar.classList.remove("collapsed");
-  } else {
-    // Mobile: toggle slide-out drawer
-    sidebar.classList.toggle("mobile-open");
-    backdrop?.classList.toggle("active");
-  }
-}
-
-/**
- * Closes mobile sidebar drawer and dismisses backdrop.
- */
-export function closeMobileDrawer() {
-  const sidebar = $("sidebar");
-  const backdrop = $("sidebar-backdrop");
-  sidebar?.classList.remove("mobile-open");
-  backdrop?.classList.remove("active");
-}
-
-/**
- * Handles theme toggle dispatching.
- */
-function handleThemeToggle() {
-  if (typeof _onToggleThemeCallback === "function") {
-    _onToggleThemeCallback();
-    return;
-  }
-
-  if (typeof window !== "undefined" && typeof window.toggleTheme === "function") {
-    window.toggleTheme();
-    return;
-  }
-
-  // Standalone fallback theme toggle
-  const html = document.documentElement;
-  const current = html.getAttribute("data-theme") || "dark";
-  const next = current === "dark" ? "light" : "dark";
-  html.setAttribute("data-theme", next);
-  try {
-    localStorage.setItem("smart_llm_theme", next);
-  } catch (e) {
-    // Ignore localStorage errors
-  }
-
-  const themeText = $("theme-text");
-  if (themeText) {
-    themeText.textContent = next === "dark" ? "Dark Mode" : "Light Mode";
-  }
-}
-
-/**
- * Handles settings modal dispatching.
- */
-function handleOpenSettings() {
-  if (typeof _onOpenSettingsCallback === "function") {
-    _onOpenSettingsCallback();
-    return;
-  }
-
-  if (typeof window !== "undefined" && typeof window.openSettingsModal === "function") {
-    window.openSettingsModal();
-    return;
-  }
-
-  const settingsModal = $("settings-modal");
-  if (settingsModal) {
-    settingsModal.classList.remove("hidden");
-  }
-}
-
-/**
- * Handles clear all conversations request with confirmation.
- */
-function handleClearAllSessions() {
-  const confirmed = window.confirm(
-    "Are you sure you want to delete all saved conversations? This action cannot be undone."
-  );
-  if (!confirmed) return;
-
-  const manager = _activeSessionManager || (typeof window !== "undefined" ? window.sessionManager : null);
-  if (manager && typeof manager.clearAll === "function") {
-    manager.clearAll();
-  }
-
-  renderSidebarSessions(manager);
-
-  if (typeof window !== "undefined" && typeof window.renderActiveSessionMessages === "function") {
-    window.renderActiveSessionMessages();
-  }
-
-  if (typeof window !== "undefined" && typeof window.showToast === "function") {
-    window.showToast("All conversations cleared", "info");
-  }
-}
-
-/**
- * Renders the session items in the sidebar list.
- *
- * @param {Object} [sessionManager] - The session manager instance.
- * @param {string} [filterQuery=""] - Optional search query to filter conversation titles.
- */
-export function renderSidebarSessions(sessionManager, filterQuery = "") {
-  const manager = sessionManager || _activeSessionManager || (typeof window !== "undefined" ? window.sessionManager : null);
-  const listContainer = $("session-list");
-  if (!listContainer) return;
-
-  const sessions = manager
-    ? typeof manager.getAll === "function"
-      ? manager.getAll()
-      : Array.isArray(manager.sessions)
-      ? manager.sessions
-      : []
-    : [];
-
-  const activeId = manager ? manager.activeSessionId : null;
-  const q = (filterQuery || "").trim().toLowerCase();
-
-  const filtered = q
-    ? sessions.filter((s) => (s && s.title ? s.title.toLowerCase().includes(q) : false))
-    : sessions;
-
-  // Update session count badge
-  const countBadge = $("sessions-count-badge");
-  if (countBadge) {
-    countBadge.textContent = filtered.length.toString();
-  }
-
-  // Empty state handling
-  if (filtered.length === 0) {
-    listContainer.innerHTML = `
-      <div class="session-list-empty">
-        <svg class="icon-sym session-list-empty-icon" aria-hidden="true"><use href="#i-chat"/></svg>
-        <span>${q ? "No matching conversations" : "No conversations yet"}</span>
-      </div>
-    `;
-    return;
-  }
-
-  // Render session list items
-  listContainer.innerHTML = filtered
-    .map((s) => {
-      const isActive = s.id === activeId;
-      const safeTitle = escapeHtml(s.title || "Untitled Conversation");
-      return `
-        <div class="session-item ${isActive ? "active" : ""}" data-id="${escapeHtml(s.id)}" role="button" tabindex="0" title="${safeTitle}">
-          <span class="session-item-title">${safeTitle}</span>
-          <div class="session-item-actions">
-            <button class="btn-session-action rename" title="Rename conversation" data-action="rename" data-id="${escapeHtml(s.id)}" aria-label="Rename conversation">
-              <svg class="icon-sym" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <path d="M11 4H4a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-7"/>
-                <path d="M18.5 2.5a2.121 2.121 0 0 1 3 3L12 15l-4 1 1-4 9.5-9.5z"/>
-              </svg>
-            </button>
-            <button class="btn-session-action delete" title="Delete conversation" data-action="delete" data-id="${escapeHtml(s.id)}" aria-label="Delete conversation">
-              <svg class="icon-sym" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <line x1="18" y1="6" x2="6" y2="18"/>
-                <line x1="6" y1="6" x2="18" y2="18"/>
-              </svg>
-            </button>
-          </div>
-        </div>
-      `;
-    })
-    .join("");
-
-  // Attach session item click handlers
-  const itemEls = listContainer.querySelectorAll(".session-item");
-  itemEls.forEach((el) => {
-    el.addEventListener("click", (e) => {
-      const actBtn = e.target.closest("button");
-      const id = el.dataset.id;
-      if (!id) return;
-
-      // Handle action buttons
-      if (actBtn) {
+      const actionBtn = e.target.closest(".session-action-btn[data-action]");
+      if (actionBtn) {
         e.stopPropagation();
-        const action = actBtn.dataset.action;
-        if (action === "delete") {
-          if (manager && typeof manager.deleteSession === "function") {
-            manager.deleteSession(id);
-            renderSidebarSessions(manager, filterQuery);
-            if (typeof window !== "undefined" && typeof window.renderActiveSessionMessages === "function") {
-              window.renderActiveSessionMessages();
-            }
-          }
-        } else if (action === "rename") {
-          promptRenameSession(manager, id);
+        const act = actionBtn.getAttribute("data-action");
+        const id = actionBtn.getAttribute("data-id");
+        if (act === "rename") {
+          _editingSessionId = id;
+          _confirmDeleteId = null;
+          renderSessionList();
+        } else if (act === "delete") {
+          _confirmDeleteId = id;
+          _editingSessionId = null;
+          renderSessionList();
         }
         return;
       }
 
-      // Handle session selection
-      if (manager && typeof manager.switchSession === "function") {
-        manager.switchSession(id);
-      }
-
-      renderSidebarSessions(manager, filterQuery);
-
-      const targetSession = sessions.find((item) => item.id === id);
-
-      if (typeof _onSwitchSessionCallback === "function") {
-        _onSwitchSessionCallback(id, targetSession);
-      } else {
-        if (typeof window !== "undefined" && typeof window.renderActiveSessionMessages === "function") {
-          window.renderActiveSessionMessages();
-        }
-        if (typeof window !== "undefined" && typeof window.switchView === "function") {
-          window.switchView("chat");
-        }
-        const activeTitleEl = $("active-session-title");
-        if (activeTitleEl && targetSession) {
-          activeTitleEl.textContent = targetSession.title;
-        }
-      }
-
-      if (isMobile()) {
-        closeMobileDrawer();
+      const item = e.target.closest(".session-item[data-session-id]");
+      if (!item || _editingSessionId) return;
+      const id = item.getAttribute("data-session-id");
+      if (id && _sessionManager.switchSession(id)) {
+        const active = _sessionManager.getActive();
+        AppStore.activeSessionId = active?.id || null;
+        _onSwitchSession?.(id, active);
+        renderSessionList();
+        if (isMobile()) closeMobileSidebar();
       }
     });
 
-    // Keyboard navigation (Enter / Space to select)
-    el.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        if (e.target.tagName !== "BUTTON") {
+    const commitRename = (inp) => {
+      const id = inp.getAttribute("data-rename-input");
+      const val = inp.value.trim();
+      _editingSessionId = null;
+      if (id && val) {
+        _sessionManager.renameSession(id, val);
+        updateActiveSessionHeader(_sessionManager.getActive());
+      }
+      renderSessionList();
+    };
+
+    listEl.addEventListener("keydown", (e) => {
+      const inp = e.target.closest("[data-rename-input]");
+      if (inp) {
+        if (e.key === "Enter") {
           e.preventDefault();
-          el.click();
+          commitRename(inp);
+        } else if (e.key === "Escape") {
+          _editingSessionId = null;
+          renderSessionList();
         }
-      }
-    });
-  });
-}
-
-/**
- * Prompts the user to rename a session.
- *
- * @param {Object} [sessionManager] - The SessionManager instance.
- * @param {string} id - The session ID to rename.
- * @param {Function} [onRenamed] - Optional callback invoked after renaming (id, newTitle).
- */
-export function promptRenameSession(sessionManager, id, onRenamed) {
-  const manager = sessionManager || _activeSessionManager || (typeof window !== "undefined" ? window.sessionManager : null);
-  if (!manager) return;
-
-  const sessions = typeof manager.getAll === "function" ? manager.getAll() : manager.sessions || [];
-  const session = sessions.find((s) => s.id === id);
-  if (!session) return;
-
-  const currentTitle = session.title || "New Conversation";
-  const newTitle = window.prompt("Enter conversation title:", currentTitle);
-
-  if (newTitle !== null) {
-    const trimmed = newTitle.trim();
-    if (trimmed.length > 0 && trimmed !== currentTitle) {
-      if (typeof manager.renameSession === "function") {
-        manager.renameSession(id, trimmed);
-      } else {
-        session.title = trimmed;
-        if (typeof manager.save === "function") manager.save();
-      }
-
-      renderSidebarSessions(manager);
-
-      // Update header title if renaming active session
-      if (manager.activeSessionId === id) {
-        const titleEl = $("active-session-title");
-        if (titleEl) {
-          titleEl.textContent = trimmed;
-        }
-      }
-
-      if (typeof onRenamed === "function") {
-        onRenamed(id, trimmed);
-      }
-    }
-  }
-}
-
-/**
- * Sets up global desktop keyboard shortcuts adhering to Apple Human Interface Guidelines:
- * - Cmd/Ctrl+B: toggle sidebar collapsed
- * - Cmd/Ctrl+N: new conversation
- * - Cmd/Ctrl+,: open settings
- * - Cmd/Ctrl+K or '/': focus composer
- * - Escape: dismiss modals and mobile drawer
- *
- * @param {Function} [onNewChat] - Callback for new chat.
- * @param {Function} [onOpenSettings] - Callback for opening settings.
- * @param {Function} [onFocusComposer] - Callback for focusing composer query input.
- */
-export function setupKeyboardShortcuts(onNewChat, onOpenSettings, onFocusComposer) {
-  document.addEventListener("keydown", (e) => {
-    // 1. Escape: Dismiss active modals and mobile drawer
-    if (e.key === "Escape") {
-      let handled = false;
-
-      // Close open modals
-      const openModals = document.querySelectorAll(
-        ".modal:not(.hidden), #settings-modal:not(.hidden), #inspector-modal:not(.hidden)"
-      );
-      if (openModals.length > 0) {
-        openModals.forEach((modal) => modal.classList.add("hidden"));
-        handled = true;
-      }
-
-      // Close mobile drawer if active
-      const sidebar = $("sidebar");
-      const backdrop = $("sidebar-backdrop");
-      if (sidebar?.classList.contains("mobile-open")) {
-        sidebar.classList.remove("mobile-open");
-        backdrop?.classList.remove("active");
-        handled = true;
-      }
-
-      if (handled) {
-        e.preventDefault();
         return;
       }
-    }
 
-    const isModifier = e.metaKey || e.ctrlKey;
-
-    // 2. Cmd/Ctrl+B: Toggle sidebar collapsed
-    if (isModifier && e.key.toLowerCase() === "b") {
-      e.preventDefault();
-      toggleSidebarCollapse();
-      return;
-    }
-
-    // 3. Cmd/Ctrl+N: New conversation
-    if (isModifier && e.key.toLowerCase() === "n") {
-      e.preventDefault();
-      if (typeof onNewChat === "function") {
-        onNewChat();
-      } else {
-        handleNewConversation();
-      }
-      return;
-    }
-
-    // 4. Cmd/Ctrl+,: Open Settings (Canonical macOS Standard)
-    if (isModifier && e.key === ",") {
-      e.preventDefault();
-      if (typeof onOpenSettings === "function") {
-        onOpenSettings();
-      } else {
-        handleOpenSettings();
-      }
-      return;
-    }
-
-    // 5. Cmd/Ctrl+K: Focus composer input
-    if (isModifier && e.key.toLowerCase() === "k") {
-      e.preventDefault();
-      if (typeof onFocusComposer === "function") {
-        onFocusComposer();
-      } else {
-        $("query-input")?.focus();
-      }
-      return;
-    }
-
-    // 6. '/': Focus composer input (only when outside input/textarea)
-    if (e.key === "/" && !isModifier && !e.altKey) {
-      const activeEl = document.activeElement;
-      const isTyping =
-        activeEl &&
-        (activeEl.tagName === "INPUT" ||
-          activeEl.tagName === "TEXTAREA" ||
-          activeEl.isContentEditable);
-
-      if (!isTyping) {
+      const item = e.target.closest(".session-item[data-session-id]");
+      if (item && (e.key === "Enter" || e.key === " ")) {
         e.preventDefault();
-        if (typeof onFocusComposer === "function") {
-          onFocusComposer();
-        } else {
-          $("query-input")?.focus();
-        }
+        item.click();
       }
-    }
-  });
-}
+    });
 
-// Window attachment for backwards compatibility with non-module scripts
-if (typeof window !== "undefined") {
-  window.setupSidebarControls = setupSidebarControls;
-  window.renderSidebarSessions = renderSidebarSessions;
-  window.promptRenameSession = promptRenameSession;
-  window.setupKeyboardShortcuts = setupKeyboardShortcuts;
-  window.handleNewConversation = handleNewConversation;
-  window.toggleSidebarCollapse = toggleSidebarCollapse;
-  window.closeMobileDrawer = closeMobileDrawer;
-  window.handleSidebarOpenToggle = handleSidebarOpenToggle;
-  window.isMobile = isMobile;
-  window.SidebarModule = {
-    setupSidebarControls,
-    renderSidebarSessions,
-    promptRenameSession,
-    setupKeyboardShortcuts,
-    handleNewConversation,
-    toggleSidebarCollapse,
-    closeMobileDrawer,
-    handleSidebarOpenToggle,
-    isMobile,
-  };
-}
+    listEl.addEventListener("focusout", (e) => {
+      const inp = e.target.closest("[data-rename-input]");
+      if (inp) commitRename(inp);
+    });
+  }
 
-export default {
-  setupSidebarControls,
-  renderSidebarSessions,
-  promptRenameSession,
-  setupKeyboardShortcuts,
-  handleNewConversation,
-  toggleSidebarCollapse,
-  closeMobileDrawer,
-  handleSidebarOpenToggle,
-  isMobile,
-};
+  renderSessionList();
+}

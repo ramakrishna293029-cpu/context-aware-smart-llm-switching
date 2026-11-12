@@ -1,563 +1,333 @@
 /**
- * Context-Aware Smart LLM Switcher - Telemetry & Metering Dashboard
- *
- * Implements Chunk 10 of Frontend Modularization:
- * - Executive KPI Grid (Requests, Savings, Latencies, Incurred Cost, Tokens, Escalations/Fallbacks).
- * - Visualizer Charts Grid (Tier Architecture, Model Share, Task Types, Complexity Breakdown).
- * - LinUCB Multi-Armed Bandit Telemetry & Convergence Inspector.
- * - Live Transaction History Audit Trail with Request Telemetry Inspector bindings.
- * - 10-Second Auto-Refresh Cycle with Lifecycle Management.
- *
- * Standards:
- * - Apple Fluid Motion & Direct Manipulation (zero latency, spring physics).
- * - Claude Precision Data Visualization (fluff-free, tabular numbers, scale floors >= 12px).
- * - Generative UI (high visual density, micro-meters, live telemetry).
+ * @file dashboard.js
+ * @description Savings & Health Dashboard — Real-time savings, p50/p95 latency + TTFT,
+ * clickable tier distribution filtering, bandit arms, and audit trail actions.
  */
 
-// Internal Polling Timer Reference
-let dashboardRefreshTimer = null;
-let isRefreshingStats = false;
+import {
+  $,
+  escapeHtml,
+  formatLatency,
+  formatMoney,
+  formatTierBadge,
+  normalizeTierKey,
+  shortModelName,
+  showToast,
+} from "./utils.js";
+import { AppStore, emitAppEvent, subscribeStore } from "./store.js";
+import { fetchHistory, fetchStats } from "./api.js";
+import { formatTierDisplay } from "./topology.js";
 
-/**
- * Utility: Safe DOM Element Getter
- * @param {string} id
- * @returns {HTMLElement|null}
- */
-const $ = (id) => (typeof document !== "undefined" ? document.getElementById(id) : null);
+let _refreshTimer = null;
+let _isLoading = false;
+let _cachedHistory = [];
+let _cachedTierDist = [];
+let _onInspectCb = null;
 
-/**
- * Utility: HTML Entity Escaping
- * @param {string|number|null|undefined} str
- * @returns {string}
- */
-function escapeHtml(str) {
-  if (str == null) return "";
-  return String(str)
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#039;");
+function percentile(sortedNums, p) {
+  if (!sortedNums.length) return 0;
+  const idx = Math.max(0, Math.min(sortedNums.length - 1, Math.ceil(sortedNums.length * p) - 1));
+  return sortedNums[idx];
 }
 
-/**
- * Utility: Normalizes tier keys from model strings or legacy IDs
- * @param {string} tier
- * @returns {string}
- */
-function normalizeTierKey(tier) {
-  if (!tier) return "tier_1";
-  const s = String(tier).toLowerCase();
-  if (s.includes("tier_1") || s.includes("tier 1") || s.includes("flash-lite")) return "tier_1";
-  if (s.includes("tier_2") || s.includes("tier 2") || s.includes("20b")) return "tier_2";
-  if (s.includes("tier_3") || s.includes("tier 3") || s.includes("3.6")) return "tier_3";
-  if (s.includes("tier_4") || s.includes("tier 4") || s.includes("qwen") || s.includes("coding")) return "tier_4";
-  if (s.includes("tier_5") || s.includes("tier 5") || s.includes("120b") || s.includes("reasoning")) return "tier_5";
-  if (s.includes("tier_6") || s.includes("tier 6") || s.includes("3.8") || s.includes("powerful")) return "tier_6";
-  return "tier_1";
+function resolveTierFromCatalog(modelRef) {
+  if (!modelRef) return null;
+  const list = Array.isArray(AppStore.models) ? AppStore.models : [];
+  const match = list.find(
+    (m) => m.model_id === modelRef || m.endpoint_model === modelRef || m.id === modelRef
+  );
+  return match?.tier ? normalizeTierKey(match.tier) : null;
 }
 
-/**
- * Formats canonical model or tier ID into human-readable executive tier descriptor
- * @param {string} tier
- * @returns {string}
- */
-function formatTierDisplay(tier) {
-  // Check if global formatter is provided
-  if (typeof window !== "undefined" && typeof window.formatTierDisplay === "function" && window.formatTierDisplay !== formatTierDisplay) {
-    try {
-      return window.formatTierDisplay(tier);
-    } catch (_) {}
-  }
-
-  const norm = normalizeTierKey(tier);
-  switch (norm) {
-    case "tier_1":
-      return "Tier 1: Gemini 3.5 Flash-Lite (Fast / Routine)";
-    case "tier_2":
-      return "Tier 2: Groq GPT-OSS 20B (Fast General)";
-    case "tier_3":
-      return "Tier 3: Gemini 3.6 Flash (Balanced)";
-    case "tier_4":
-      return "Tier 4: Groq Qwen3.8 27B (Coding Specialist)";
-    case "tier_5":
-      return "Tier 5: Groq GPT-OSS 120B (Deep Reasoning)";
-    case "tier_6":
-      return "Tier 6: Gemini 3.8 Flash (High Capability)";
-    default:
-      return String(tier || "Tier 1");
-  }
+function resolveHistoryRowTier(r) {
+  if (!r || typeof r !== "object") return "tier_1";
+  if (r.target_tier || r.tier) return normalizeTierKey(r.target_tier || r.tier);
+  if (r.escalated_tier && (r.escalation_used || r.escalated)) return normalizeTierKey(r.escalated_tier);
+  const catalogTier = resolveTierFromCatalog(r.selected_model);
+  if (catalogTier) return catalogTier;
+  if (r.required_capability) return normalizeTierKey(r.required_capability);
+  return normalizeTierKey(r.selected_model);
 }
 
-/**
- * Returns tier-specific CSS fill class for generative bar visualizers
- * @param {string} name
- * @returns {string}
- */
-function getTierFillClass(name) {
-  const norm = normalizeTierKey(name);
-  switch (norm) {
-    case "tier_1": return "fill-tier-1";
-    case "tier_2": return "fill-tier-2";
-    case "tier_3": return "fill-tier-3";
-    case "tier_4": return "fill-tier-4";
-    case "tier_5": return "fill-tier-5";
-    case "tier_6": return "fill-tier-6";
-    default: return "";
-  }
-}
-
-/**
- * Returns complexity-specific CSS fill class
- * @param {string} name
- * @returns {string}
- */
-function getComplexityFillClass(name) {
-  const n = String(name).toLowerCase();
-  if (n.includes("low")) return "fill-complexity-low";
-  if (n.includes("med")) return "fill-complexity-medium";
-  if (n.includes("high")) return "fill-complexity-high";
-  return "";
-}
-
-/**
- * Dispatches request inspector modal open event
- * @param {number|string} requestId
- */
-function openInspector(requestId) {
-  if (typeof window !== "undefined") {
-    if (typeof window.openInspectorModal === "function") {
-      window.openInspectorModal(requestId);
-      return;
-    }
-    // Fallback: Dispatch custom DOM event
-    window.dispatchEvent(new CustomEvent("open-inspector", { detail: { id: requestId } }));
-  }
-}
-
-/**
- * Renders high-precision vector SVG distribution chart for routing decisions across tiers and strategies.
- * @param {string} containerId - Target container element ID
- * @param {Array<{name: string, count: number}>} data - Distribution entries
- */
-function renderBarChart(containerId, data) {
+export function renderBarChart(containerId, items, { clickableTier = false } = {}) {
   const container = $(containerId);
   if (!container) return;
 
-  if (!Array.isArray(data) || data.length === 0) {
-    container.innerHTML = `
-      <div class="chart-empty-state">
-        <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" style="opacity:0.4;margin-bottom:6px;">
-          <rect x="2" y="13" width="20" height="8" rx="2"/>
-          <path d="M12 2v11"/>
-        </svg>
-        <div>No transaction records recorded yet</div>
-      </div>
-    `;
+  const entries = Array.isArray(items)
+    ? items
+    : Object.entries(items || {}).map(([name, count]) => ({ name, count }));
+
+  if (!entries.length) {
+    container.innerHTML = `<div class="empty-cell">No distribution data yet</div>`;
     return;
   }
 
-  const maxVal = Math.max(...data.map((d) => Number(d.count) || 0), 1);
-  const total = data.reduce((acc, d) => acc + (Number(d.count) || 0), 0) || 1;
+  const maxCount = Math.max(1, ...entries.map((d) => Number(d.count ?? d.value ?? 0)));
+  const activeFilter = AppStore.focusedAuditTier ? normalizeTierKey(AppStore.focusedAuditTier) : null;
 
-  const isTierChart = containerId === "chart-tier-dist" || containerId.includes("tier");
-  const isComplexityChart = containerId === "chart-complexity-dist" || containerId.includes("complexity");
-
-  const rowHeight = 32;
-  const totalHeight = Math.max(80, data.length * rowHeight + 12);
-  const svgWidth = 460;
-  const barStart = 165;
-  const barMaxLen = 195;
-
-  const rowsSvg = data.map((d, idx) => {
-    const count = Number(d.count) || 0;
-    const ratio = count / maxVal;
-    const barWidth = Math.max(4, Math.round(ratio * barMaxLen));
-    const share = Math.round((count / total) * 100);
-
-    // Label determination
-    let label = String(d.name || "Unknown");
-    if (isTierChart) {
-      const fullTier = formatTierDisplay(d.name);
-      label = fullTier.split(":")[0] + " " + fullTier.split("(")[0].replace(/^Tier\s*\d:\s*/i, "").trim();
-    }
-
-    const y = idx * rowHeight + 18;
-
-    // Semantic color mapping
-    let hexColor = "#D4D4D8";
-    if (isTierChart) {
-      const norm = normalizeTierKey(d.name);
-      if (norm === "tier_1") hexColor = "#FFFFFF";      // T1 (White)
-      else if (norm === "tier_2") hexColor = "#E4E4E7"; // T2 (Zinc 200)
-      else if (norm === "tier_3") hexColor = "#D4D4D8"; // T3 (Zinc 300)
-      else if (norm === "tier_4") hexColor = "#A1A1AA"; // T4 (Zinc 400)
-      else if (norm === "tier_5") hexColor = "#8E8E93"; // T5 (Zinc 500)
-      else if (norm === "tier_6") hexColor = "#71717A"; // T6 (Zinc 600)
-    } else if (isComplexityChart) {
-      const c = String(d.name).toLowerCase();
-      if (c.includes("low")) hexColor = "#E4E4E7";
-      else if (c.includes("med")) hexColor = "#A1A1AA";
-      else if (c.includes("high")) hexColor = "#71717A";
-    } else {
-      const n = String(d.name).toLowerCase();
-      if (n.includes("code")) hexColor = "#E4E4E7";
-      else if (n.includes("reason")) hexColor = "#D4D4D8";
-      else if (n.includes("fact")) hexColor = "#A1A1AA";
-      else if (n.includes("gemini")) hexColor = "#E5E5EA";
-      else if (n.includes("groq")) hexColor = "#D4D4D8";
-      else if (n.includes("balanced")) hexColor = "#E4E4E7";
-      else if (n.includes("lowest_cost")) hexColor = "#FFFFFF";
-      else if (n.includes("fastest")) hexColor = "#E4E4E7";
-      else if (n.includes("highest_quality")) hexColor = "#D4D4D8";
-    }
-
+  container.innerHTML = entries.map((d) => {
+    const label = d.name || d.label || d.tier || "tier_1";
+    const count = Number(d.count ?? d.value ?? 0);
+    const ratio = Math.max(0.04, Math.min(1, count / maxCount));
+    const tierKey = normalizeTierKey(label);
+    const isFiltered = clickableTier && activeFilter === tierKey;
     return `
-      <g class="svg-bar-row" data-name="${escapeHtml(label)}" data-count="${count}" tabindex="0">
-        <text x="4" y="${y + 4}" class="svg-bar-label">${escapeHtml(label)}</text>
-        <rect x="${barStart}" y="${y - 7}" width="${barMaxLen}" height="14" rx="7" class="svg-bar-bg" />
-        <rect x="${barStart}" y="${y - 7}" width="${barWidth}" height="14" rx="7" fill="${hexColor}" class="svg-bar-fill">
-          <animate attributeName="width" from="0" to="${barWidth}" dur="0.32s" fill="freeze" calcMode="spline" keySplines="0.16 1 0.3 1" />
-        </rect>
-        <text x="${svgWidth - 4}" y="${y + 4}" text-anchor="end" class="svg-bar-val">${count} (${share}%)</text>
-      </g>
-    `;
+      <button type="button" class="bar-row${isFiltered ? " is-filtered" : ""}" ${clickableTier ? `data-filter-tier="${escapeHtml(tierKey)}"` : ""}>
+        <span class="bar-label" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+        <div class="meter-track"><div class="meter-bar" data-meter-val="${ratio.toFixed(3)}"></div></div>
+        <span class="bar-val">${count.toLocaleString()}</span>
+      </button>`;
   }).join("");
 
-  container.innerHTML = `
-    <svg class="distribution-svg" viewBox="0 0 ${svgWidth} ${totalHeight}" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Routing distribution chart">
-      ${rowsSvg}
-    </svg>
-  `;
-}
-
-/**
- * Renders the Live Transaction History Audit Trail Table
- * @param {Array<Object>} requests - List of recent transaction telemetry rows
- */
-function renderHistoryTable(requests) {
-  const tbody = $("history-tbody");
-  if (!tbody) return;
-
-  if (!Array.isArray(requests) || requests.length === 0) {
-    tbody.innerHTML = `
-      <tr>
-        <td colspan="9" class="empty-state">
-          No transactions recorded yet. Submit a prompt from Chat &amp; Router to activate context-aware switching telemetry.
-        </td>
-      </tr>
-    `;
-    return;
-  }
-
-  tbody.innerHTML = requests
-    .map((r) => {
-      const reqId = r.id != null ? r.id : "";
-      const rawTime = r.timestamp || "";
-      const timeDisplay = rawTime.includes(" ") ? rawTime.split(" ")[1] : rawTime || "—";
-      const queryText = r.query || "";
-      const taskType = (r.task_type || "general").toUpperCase();
-      const complexity = r.complexity || "medium";
-      const servedModel = r.selected_model || "Unknown Model";
-      const tierDisplay = formatTierDisplay(r.target_tier || r.tier || servedModel);
-      const latencyMs = Math.round(Number(r.total_latency_ms || r.latency_ms) || 0);
-
-      // Cost formatting
-      const costVal = r.total_cost_usd != null ? Number(r.total_cost_usd) : (r.estimated_cost != null ? Number(r.estimated_cost) : 0);
-      const costFormatted = `$${costVal.toFixed(6)}`;
-
-      // Fallback & Escalation indicators
-      const fallbackUsed = Boolean(r.fallback_used);
-      const fallbackBadge = fallbackUsed
-        ? `<span class="status-pill fallback">Yes</span>`
-        : `<span style="color:var(--text-muted, #86868B);">No</span>`;
-
-      // Status indicator
-      const isSuccess = r.success !== false;
-      const statusBadge = isSuccess
-        ? `<span class="status-pill success">✓ Ok</span>`
-        : `<span class="status-pill error">✗ Error</span>`;
-
-      return `
-        <tr data-action="open-inspector" data-id="${escapeHtml(reqId)}" tabindex="0" role="button" aria-label="Inspect transaction ${escapeHtml(reqId)}">
-          <td><span style="font-family:var(--font-mono, monospace); font-variant-numeric: tabular-nums; font-size:12px;">${escapeHtml(timeDisplay)}</span></td>
-          <td class="query-cell" title="${escapeHtml(queryText)}">
-            ${escapeHtml(queryText)}
-          </td>
-          <td><span class="routing-tier-pill">${escapeHtml(taskType)}</span></td>
-          <td><span style="text-transform:capitalize;">${escapeHtml(complexity)}</span></td>
-          <td title="${escapeHtml(tierDisplay)}">
-            <code>${escapeHtml(servedModel)}</code>
-          </td>
-          <td><span style="font-family:var(--font-mono, monospace); font-variant-numeric: tabular-nums;">${latencyMs} ms</span></td>
-          <td><span style="font-family:var(--font-mono, monospace); font-variant-numeric: tabular-nums; font-weight:600;">${costFormatted}</span></td>
-          <td>${fallbackBadge}</td>
-          <td>${statusBadge}</td>
-        </tr>
-      `;
-    })
-    .join("");
-
-  // Attach interactive click and keyboard accessibility listeners to each row
-  tbody.querySelectorAll('tr[data-action="open-inspector"]').forEach((row) => {
-    const clickHandler = () => {
-      const id = row.getAttribute("data-id");
-      if (id) openInspector(id);
-    };
-
-    row.addEventListener("click", clickHandler);
-    row.addEventListener("keydown", (e) => {
-      if (e.key === "Enter" || e.key === " ") {
-        e.preventDefault();
-        clickHandler();
-      }
-    });
+  container.querySelectorAll("[data-meter-val]").forEach((bar) => {
+    bar.style.setProperty("--meter-scale", bar.getAttribute("data-meter-val") || "0");
   });
 }
 
-/**
- * Fetches `/api/stats`, updates executive KPI cards, renders visualizer charts,
- * populates the LinUCB Contextual Bandit Telemetry table, and refreshes the audit trail.
- * @returns {Promise<void>}
- */
-async function loadDashboardStats() {
-  if (isRefreshingStats) return;
-  isRefreshingStats = true;
+export function renderHistoryTable(requests) {
+  const tbody = $("history-tbody");
+  if (!tbody) return;
+  const list = Array.isArray(requests) ? requests : [];
+  const tierFilter = AppStore.focusedAuditTier ? normalizeTierKey(AppStore.focusedAuditTier) : null;
 
-  const refreshBtn = $("refresh-dashboard-btn");
-  if (refreshBtn) {
-    refreshBtn.classList.add("is-refreshing");
+  const filterPill = $("dashboard-filter-pill");
+  const filterLabel = $("dashboard-filter-label");
+  if (filterPill && filterLabel) {
+    filterPill.classList.toggle("hidden", !tierFilter);
+    if (tierFilter) filterLabel.textContent = `Filtered: ${formatTierBadge(tierFilter)}`;
   }
 
-  // Ensure button click listener is registered idempotently
-  if (refreshBtn && !refreshBtn.dataset.listenerAttached) {
-    refreshBtn.dataset.listenerAttached = "true";
-    refreshBtn.addEventListener("click", async () => {
-      await loadDashboardStats();
-      if (typeof window !== "undefined" && typeof window.showToast === "function") {
-        window.showToast("Telemetry metrics synchronized", "info");
-      }
-    });
+  const rows = tierFilter
+    ? list.filter((r) => resolveHistoryRowTier(r) === tierFilter)
+    : list;
+
+  if (!rows.length) {
+    tbody.innerHTML = `<tr><td colspan="8" class="empty-cell">${tierFilter ? "No requests in this tier yet." : "No recorded requests yet."}</td></tr>`;
+    return;
   }
 
+  tbody.innerHTML = rows.map((r) => {
+    const reqId = r.id != null ? r.id : "";
+    const rawTime = String(r.timestamp || "");
+    const timeLabel = rawTime.includes(" ") ? rawTime.split(" ")[1] : (rawTime || "—");
+    const query = r.query || "";
+    const task = r.task_type || "general";
+    const tierKey = resolveHistoryRowTier(r);
+    const model = shortModelName(r.selected_model || "unknown");
+    const latency = Math.round(Number(r.total_latency_ms || r.latency_ms) || 0);
+    const cost = Number(r.total_cost_usd ?? r.estimated_cost_usd ?? r.estimated_cost ?? 0);
+    const baseline = Number(r.baseline_cost_usd ?? r.baseline_cost ?? 0);
+    const savingsUsdRow = r.savings_usd != null ? Number(r.savings_usd) : (baseline > 0 ? Math.max(0, baseline - cost) : null);
+    let savedPctRow = r.savings_percent != null ? Number(r.savings_percent) : null;
+    if (savedPctRow === null && baseline > 0) {
+      savedPctRow = Math.max(0, ((baseline - cost) / baseline) * 100);
+    } else if (savedPctRow === null && savingsUsdRow !== null && (cost + savingsUsdRow) > 0) {
+      savedPctRow = Math.max(0, (savingsUsdRow / (cost + savingsUsdRow)) * 100);
+    }
+    const costCellHtml = savedPctRow !== null && Number.isFinite(savedPctRow)
+      ? `${escapeHtml(formatMoney(cost))} · Saved ${Math.round(savedPctRow)}%`
+      : escapeHtml(formatMoney(cost));
+    const ok = r.success !== false;
+
+    let outcomeLabel = ok ? "OK" : "Error";
+    let outcomeCls = ok ? "ok" : "err";
+    if (r.escalation_used || r.escalated) {
+      outcomeLabel = "Escalated";
+      outcomeCls = "warn";
+    } else if (r.fallback_used) {
+      outcomeLabel = "Fallback";
+      outcomeCls = "warn";
+    }
+
+    return `
+      <tr>
+        <td class="mono">${escapeHtml(timeLabel)}</td>
+        <td class="history-query-cell" title="${escapeHtml(query)}">${escapeHtml(query)}</td>
+        <td><span class="badge">${escapeHtml(task)}</span></td>
+        <td>
+          <span class="tier-pill" data-tier="${escapeHtml(tierKey)}">${escapeHtml(formatTierBadge(tierKey))}</span>
+          <span>${escapeHtml(model)}</span>
+        </td>
+        <td><span class="status-badge ${outcomeCls}">${escapeHtml(outcomeLabel)}</span></td>
+        <td class="num">${latency > 0 ? `${latency} ms` : "—"}</td>
+        <td class="num">${costCellHtml}</td>
+        <td class="text-right">
+          <div class="history-row-actions">
+            ${reqId !== "" ? `<button type="button" class="btn-secondary btn-sm" data-inspect-req="${escapeHtml(reqId)}">Trace</button>` : ""}
+            <button type="button" class="btn-ghost btn-sm" data-open-prompt="${escapeHtml(query)}">Open in chat</button>
+          </div>
+        </td>
+      </tr>`;
+  }).join("");
+}
+
+export async function loadDashboardStats() {
+  if (_isLoading) return;
+  _isLoading = true;
   try {
-    // Resolve transport layer with storage encrypted headers or standard fetch
-    const fetcher = typeof window !== "undefined" && typeof window.apiFetch === "function" ? window.apiFetch : fetch;
-    const resp = await fetcher("/api/stats");
-    if (!resp.ok) {
-      throw new Error(`HTTP Error ${resp.status}: ${resp.statusText}`);
-    }
+    const [statsData, historyData] = await Promise.all([
+      fetchStats(),
+      fetchHistory(30).catch(() => []),
+    ]);
 
-    const s = await resp.json();
+    const s = statsData || {};
+    const hist = Array.isArray(historyData) ? historyData : (historyData?.requests || historyData?.items || []);
+    _cachedHistory = hist;
+
     const totalReq = Number(s.total_requests) || 0;
+    const successRate = ((Number(s.success_rate) || 0) * 100).toFixed(1);
+    const savingsUsd = Number(s.estimated_savings_usd ?? s.savings_usd ?? 0);
+    const savingsPct = Number(s.savings_percent || 0);
+    const totalCost = Number(s.total_cost_usd || 0);
+    const baselineCost = Number(s.baseline_cost_usd || 0);
 
-    // 1. Executive KPI Grid Updates
-    if ($("stat-total-requests")) {
-      $("stat-total-requests").textContent = totalReq.toLocaleString();
-    }
-    if ($("stat-success-rate")) {
-      $("stat-success-rate").textContent =
-        totalReq > 0 ? `Success: ${((Number(s.success_rate) || 0) * 100).toFixed(1)}%` : `Success: —`;
-    }
+    if ($("stat-total-requests")) $("stat-total-requests").textContent = totalReq.toLocaleString();
+    if ($("stat-success-rate")) $("stat-success-rate").textContent = totalReq > 0 ? `${successRate}% success rate` : "No requests yet";
+    if ($("stat-savings-usd")) $("stat-savings-usd").textContent = formatMoney(savingsUsd);
+    if ($("stat-savings-pct")) $("stat-savings-pct").textContent = `${savingsPct.toFixed(1)}% saved vs Frontier`;
 
-    const savingsVal = Number(s.estimated_savings_usd != null ? s.estimated_savings_usd : s.savings_usd) || 0;
-    if ($("stat-savings-usd")) {
-      $("stat-savings-usd").textContent = `$${savingsVal.toFixed(6)}`;
-    }
-    if ($("stat-savings-pct")) {
-      const savingsPct = Number(s.savings_percent) || 0;
-      $("stat-savings-pct").textContent = `${savingsPct.toFixed(1)}% savings vs Tier 6 baseline`;
-    }
+    // Compute p50 / p95 / TTFT honestly from history samples (never fabricate p95 when empty)
+    const lats = hist.map((r) => Number(r.total_latency_ms || r.latency_ms)).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+    const ttfts = hist.map((r) => Number(r.ttft_ms)).filter((n) => Number.isFinite(n) && n > 0).sort((a, b) => a - b);
+    const avgLat = Math.round(Number(s.average_total_latency_ms || s.average_latency_ms || 0));
+    const analyzerLat = Math.round(Number(s.average_analyzer_latency_ms || 0));
+    const p50 = lats.length ? Math.round(percentile(lats, 0.5)) : null;
+    const p95 = lats.length ? Math.round(percentile(lats, 0.95)) : null;
+    const avgTtft = ttfts.length ? Math.round(ttfts.reduce((a, b) => a + b, 0) / ttfts.length) : null;
 
-    const avgTotalLat = Math.round(Number(s.average_total_latency_ms) || 0);
-    const avgGenLat = Math.round(Number(s.average_latency_ms) || 0);
-    const baselineLat = 650; // Reference Tier 6 uniform baseline latency benchmark
-    const speedupPct = (avgTotalLat > 0 && avgTotalLat < baselineLat)
-      ? Math.round(((baselineLat - avgTotalLat) / baselineLat) * 100)
-      : 0;
+    const p50Text = p50 !== null ? `p50 ${formatLatency(p50)}` : (avgLat > 0 ? `Avg ${formatLatency(avgLat)}` : "—");
+    const p95Text = p95 !== null
+      ? `p95 ${formatLatency(p95)}${avgTtft ? ` · TTFT ${formatLatency(avgTtft)}` : ""}`
+      : (totalReq > 0 && analyzerLat > 0 ? `Classifier ${formatLatency(analyzerLat)}` : "No latency samples yet");
 
-    if ($("stat-avg-latency")) {
-      $("stat-avg-latency").textContent = `${avgTotalLat} ms`;
-    }
-    if ($("stat-analyzer-latency")) {
-      $("stat-analyzer-latency").textContent = speedupPct > 0
-        ? `Gen: ${avgGenLat} ms · +${speedupPct}% Speedup vs T6`
-        : `Gen: ${avgGenLat} ms avg · Routing + Generation`;
-    }
+    if ($("stat-avg-latency")) $("stat-avg-latency").textContent = p50Text;
+    if ($("dash-avg-latency")) $("dash-avg-latency").textContent = p50Text;
+    if ($("stat-analyzer-latency")) $("stat-analyzer-latency").textContent = p95Text;
+    if ($("dash-p95-latency")) $("dash-p95-latency").textContent = p95 !== null ? `p95 ${formatLatency(p95)}` : "—";
+    if ($("dash-ttft-detail")) $("dash-ttft-detail").textContent = avgTtft ? `TTFT ${formatLatency(avgTtft)}` : p95Text;
 
-    const totalCost = Number(s.total_cost_usd) || 0;
-    const baselineCost = Number(s.baseline_cost_usd) || 0;
-    if ($("stat-total-cost")) {
-      $("stat-total-cost").textContent = `$${totalCost.toFixed(6)}`;
-    }
-    if ($("stat-baseline-cost")) {
-      $("stat-baseline-cost").textContent = `Tier 6 Baseline: $${baselineCost.toFixed(6)}`;
-    }
+    if ($("stat-total-cost")) $("stat-total-cost").textContent = formatMoney(totalCost);
+    if ($("stat-baseline-cost")) $("stat-baseline-cost").textContent = `Baseline ${formatMoney(baselineCost)}`;
+    if ($("stat-total-tokens")) $("stat-total-tokens").textContent = `${(Number(s.total_tokens) || 0).toLocaleString()} tokens`;
 
-    const totalTokens = Number(s.total_tokens) || 0;
-    if ($("stat-total-tokens")) {
-      $("stat-total-tokens").textContent = totalTokens.toLocaleString();
-    }
+    const fallbacks = Number(s.fallback_count || s.fallbacks || 0);
+    const escalations = Number(s.escalation_count || s.escalations || 0);
+    if ($("stat-fallbacks")) $("stat-fallbacks").textContent = `${fallbacks} fallbacks`;
+    if ($("stat-escalations-sub")) $("stat-escalations-sub").textContent = `${escalations} escalations`;
 
-    const fallbacks = Number(s.fallback_count || s.fallbacks) || 0;
-    const escalations = Number(s.escalation_count || s.escalations) || 0;
-    if ($("stat-fallbacks")) {
-      $("stat-fallbacks").textContent = fallbacks.toString();
-    }
-    if ($("stat-escalations-sub")) {
-      $("stat-escalations-sub").textContent = `${escalations} escalations · ${fallbacks} failovers`;
+    const banner = $("dashboard-outcome-banner");
+    if (banner) {
+      if (totalReq > 0) {
+        const latPhrase = p50 !== null
+          ? ` with <strong>${escapeHtml(formatLatency(p50))}</strong> median latency${p95 !== null ? ` (p95 ${escapeHtml(formatLatency(p95))})` : ""}`
+          : (avgLat > 0 ? ` with <strong>${escapeHtml(formatLatency(avgLat))}</strong> average latency` : "");
+        banner.innerHTML = `<span>Across <strong>${totalReq}</strong> routed prompts, ContextRoute saved <strong>${escapeHtml(formatMoney(savingsUsd))}</strong> (${savingsPct.toFixed(1)}%)${latPhrase}.</span>`;
+      } else {
+        banner.innerHTML = `<span>Run your first prompt in Chat to measure real routing savings and p50/p95 latencies.</span>`;
+      }
     }
 
-    // 2. Visualizer Distribution Charts
-    renderBarChart("chart-tier-dist", s.tier_distribution || []);
+    _cachedTierDist = s.tier_distribution || [];
+    renderBarChart("chart-tier-dist", _cachedTierDist, { clickableTier: true });
     renderBarChart("chart-model-dist", s.model_distribution || []);
     renderBarChart("chart-task-dist", s.task_distribution || []);
     renderBarChart("chart-complexity-dist", s.complexity_distribution || []);
 
-    // 3. LinUCB Contextual Bandit Telemetry Panel
     const banditBody = $("bandit-arms-tbody");
     if (banditBody) {
-      const armsData = s.bandit_arms || (s.bandit && s.bandit.arms);
-      if (armsData && Object.keys(armsData).length > 0) {
-        const armEntries = Object.entries(armsData);
-        banditBody.innerHTML = armEntries
-          .map(([mid, arm]) => {
-            const pulls = Number(arm.pull_count) || 0;
-            const mean = arm.mean_reward != null ? Number(arm.mean_reward).toFixed(4) : "0.0000";
-            const totalR = arm.total_reward != null ? Number(arm.total_reward).toFixed(4) : "0.0000";
-            const alpha = arm.alpha != null ? Number(arm.alpha).toFixed(2) : "1.00";
-
-            // Convergence & status determination
-            let statusText = "Cold / Unpulled";
-            let statusClass = "";
-            let dotColor = "#71717A";
-
-            if (pulls > 0) {
-              if (Number(arm.mean_reward) > 0) {
-                statusText = "Converged Optimal";
-                statusClass = "dot-pulse";
-                dotColor = "#E4E4E7";
-              } else {
-                statusText = "Active Exploration";
-                dotColor = "#A1A1AA";
-              }
-            }
-
-            const totalRewardColor = Number(totalR) >= 0 ? "#FFFFFF" : "#71717A";
-
-            return `
-              <tr>
-                <td><strong>${escapeHtml(formatTierDisplay(mid))}</strong></td>
-                <td><code>${escapeHtml(mid)}</code></td>
-                <td><span style="font-family:var(--font-mono, monospace); font-weight:600;">${pulls}</span></td>
-                <td><span style="font-family:var(--font-mono, monospace); font-weight:600; color:${totalRewardColor};">${totalR}</span></td>
-                <td><span style="font-family:var(--font-mono, monospace); font-weight:600; color:#E4E4E7;">${mean}</span></td>
-                <td><span style="font-family:var(--font-mono, monospace);">${alpha}</span></td>
-                <td>
-                  <span class="bandit-status-pill">
-                    <span class="bandit-status-dot ${statusClass}" style="background-color: ${dotColor};"></span>
-                    ${statusText}
-                  </span>
-                </td>
-              </tr>
-            `;
-          })
-          .join("");
+      const arms = s.bandit_arms || s.bandit?.arms || {};
+      const entries = Object.entries(arms);
+      if (!entries.length) {
+        banditBody.innerHTML = `<tr><td colspan="5" class="empty-cell">Submit feedback or run prompts to train LinUCB rewards</td></tr>`;
       } else {
-        banditBody.innerHTML = `
-          <tr>
-            <td colspan="7" class="empty-state">
-              No LinUCB bandit arm interactions observed yet.
-            </td>
-          </tr>
-        `;
+        banditBody.innerHTML = entries.map(([armId, arm]) => {
+          const pulls = Number(arm.pull_count || 0);
+          const mean = arm.mean_reward != null ? Number(arm.mean_reward).toFixed(3) : "0.000";
+          const mid = arm.model_id || armId;
+          const tierKey = normalizeTierKey(arm.tier || resolveTierFromCatalog(mid) || mid);
+          return `
+            <tr>
+              <td><span class="registry-model-name">${escapeHtml(shortModelName(mid))}</span></td>
+              <td><span class="tier-pill" data-tier="${escapeHtml(tierKey)}">${escapeHtml(formatTierBadge(tierKey))}</span></td>
+              <td class="num">${pulls}</td>
+              <td class="num">${mean}</td>
+              <td class="num">${pulls > 0 ? "Active" : "Warming up"}</td>
+            </tr>`;
+        }).join("");
       }
     }
 
-    // 4. Live Transaction History Audit Trail Table
-    let historyRequests = Array.isArray(s.recent_requests) ? s.recent_requests : [];
-    try {
-      const histResp = await fetcher("/api/history?limit=30");
-      if (histResp.ok) {
-        const histData = await histResp.json();
-        if (Array.isArray(histData)) {
-          historyRequests = histData;
-        }
-      }
-    } catch (histErr) {
-      console.warn("[Dashboard] Could not fetch separate /api/history endpoint, using stats recent_requests:", histErr);
-    }
-
-    renderHistoryTable(historyRequests);
+    renderHistoryTable(hist);
   } catch (err) {
-    console.error("[Dashboard] Failed to synchronize dashboard telemetry:", err);
+    console.warn("[dashboard] Failed to load stats:", err);
   } finally {
-    isRefreshingStats = false;
-    if (refreshBtn) {
-      refreshBtn.classList.remove("is-refreshing");
-    }
+    _isLoading = false;
   }
 }
 
-/**
- * Starts 10-second background polling cycle when Dashboard View is active.
- * Idempotent: tears down any pre-existing timer before instantiating.
- */
-function startDashboardAutoRefresh() {
+export function startDashboardAutoRefresh() {
   stopDashboardAutoRefresh();
-  dashboardRefreshTimer = setInterval(() => {
-    // Only poll if the dashboard panel is currently visible in DOM
-    const dashboardView = $("view-dashboard");
-    if (dashboardView && (dashboardView.classList.contains("active") || dashboardView.style.display !== "none")) {
+  _refreshTimer = setInterval(() => {
+    if (document.visibilityState === "visible" && AppStore.activeView === "dashboard") {
       loadDashboardStats();
     }
   }, 10000);
 }
 
-/**
- * Stops background polling cycle to conserve bandwidth and prevent memory leaks.
- */
-function stopDashboardAutoRefresh() {
-  if (dashboardRefreshTimer) {
-    clearInterval(dashboardRefreshTimer);
-    dashboardRefreshTimer = null;
+export function stopDashboardAutoRefresh() {
+  if (_refreshTimer) {
+    clearInterval(_refreshTimer);
+    _refreshTimer = null;
   }
 }
 
-// Global Browser Attachments for Non-Bundled Contexts
-if (typeof window !== "undefined") {
-  window.loadDashboardStats = loadDashboardStats;
-  window.renderBarChart = renderBarChart;
-  window.renderHistoryTable = renderHistoryTable;
-  window.startDashboardAutoRefresh = startDashboardAutoRefresh;
-  window.stopDashboardAutoRefresh = stopDashboardAutoRefresh;
-  window.formatTierDisplay = formatTierDisplay;
+let _wired = false;
+export function setupDashboardView({ onInspectRequest } = {}) {
+  if (onInspectRequest) _onInspectCb = onInspectRequest;
+  if (_wired || typeof document === "undefined") return;
+  _wired = true;
+
+  $("refresh-dashboard-btn")?.addEventListener("click", async () => {
+    await loadDashboardStats();
+    showToast("Metrics refreshed", "info");
+  });
+
+  $("dashboard-clear-filter-btn")?.addEventListener("click", () => {
+    AppStore.focusedAuditTier = null;
+    renderHistoryTable(_cachedHistory);
+  });
+
+  $("chart-tier-dist")?.addEventListener("click", (e) => {
+    const row = e.target.closest("[data-filter-tier]");
+    if (!row) return;
+    const tier = row.getAttribute("data-filter-tier");
+    AppStore.focusedAuditTier = AppStore.focusedAuditTier === tier ? null : tier;
+    renderHistoryTable(_cachedHistory);
+  });
+
+  $("history-tbody")?.addEventListener("click", (e) => {
+    const traceBtn = e.target.closest("[data-inspect-req]");
+    if (traceBtn) {
+      const id = traceBtn.getAttribute("data-inspect-req");
+      if (id) _onInspectCb?.(id, traceBtn);
+      return;
+    }
+    const openBtn = e.target.closest("[data-open-prompt]");
+    if (openBtn) {
+      const prompt = openBtn.getAttribute("data-open-prompt");
+      if (prompt) emitAppEvent("composer:prefill", { prompt });
+    }
+  });
+
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "visible" && AppStore.activeView === "dashboard") {
+      loadDashboardStats();
+    }
+  });
+
+  subscribeStore("focusedAuditTier", () => {
+    renderBarChart("chart-tier-dist", _cachedTierDist, { clickableTier: true });
+  });
 }
 
-if (typeof globalThis !== "undefined") {
-  globalThis.loadDashboardStats = loadDashboardStats;
-  globalThis.renderBarChart = renderBarChart;
-  globalThis.renderHistoryTable = renderHistoryTable;
-  globalThis.startDashboardAutoRefresh = startDashboardAutoRefresh;
-  globalThis.stopDashboardAutoRefresh = stopDashboardAutoRefresh;
-  globalThis.formatTierDisplay = formatTierDisplay;
-}
-
-// ES6 Module Exports
-export {
-  loadDashboardStats,
-  renderBarChart,
-  renderHistoryTable,
-  startDashboardAutoRefresh,
-  stopDashboardAutoRefresh,
-  formatTierDisplay,
-};
-
-export default {
-  loadDashboardStats,
-  renderBarChart,
-  renderHistoryTable,
-  startDashboardAutoRefresh,
-  stopDashboardAutoRefresh,
-  formatTierDisplay,
-};
+export { formatTierDisplay };

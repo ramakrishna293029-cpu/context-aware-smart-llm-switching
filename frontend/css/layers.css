@@ -1,0 +1,2 @@
+/* Explicit CSS cascade layer order: eliminates specificity wars cleanly */
+@layer reset, tokens, base, components, views, utilities;

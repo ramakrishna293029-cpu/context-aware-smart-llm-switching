@@ -2,1082 +2,867 @@
 <html lang="en" data-theme="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Smart LLM Switcher | Context-Aware Cost &amp; Performance Gateway</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23EDEDEF' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'><circle cx='6' cy='6' r='3'/><circle cx='6' cy='18' r='3'/><circle cx='18' cy='12' r='3'/><path d='M9 6h3a3 3 0 0 1 3 3v0a3 3 0 0 0 3 3'/><path d='M9 18h3a3 3 0 0 0 3-3v0a3 3 0 0 1 3-3'/></svg>" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>ContextRoute — Context-Aware Smart LLM Switching</title>
+
+  <!-- Layered CSS Architecture -->
+  <link rel="stylesheet" href="/static/css/layers.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/tokens.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/base.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/components.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/sidebar.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/topology.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/chat.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/composer.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/registry.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/dashboard.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/benchmark.css?v=5.0" />
+  <link rel="stylesheet" href="/static/css/modals.css?v=5.0" />
   <link rel="stylesheet" href="/static/vendor/katex.min.css" />
-  <!-- Modular Design System Chunks (Cybernetic HUD Architecture) -->
-  <link rel="stylesheet" href="/static/css/tokens.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/base.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/sidebar.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/chat.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/composer.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/dashboard.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/benchmark.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/registry.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/topology.css?v=4.2" />
-  <link rel="stylesheet" href="/static/css/modals.css?v=4.2" />
 </head>
 <body>
-<!-- Global SVG Symbols Defs -->
-<svg width="0" height="0" style="position:absolute" aria-hidden="true">
-  <defs>
-    <!-- Smart LLM Router Emblem -->
-    <symbol id="i-router" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="2" y="14" width="20" height="8" rx="2"/>
-      <path d="M6 18h.01M10 18h.01"/>
-      <path d="M14 6l-2-4-2 4"/>
-      <path d="M12 2v8"/>
-      <path d="M4 10a8 8 0 0 1 16 0"/>
-    </symbol>
-    <symbol id="i-node-switch" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="6" cy="6" r="3"/>
-      <circle cx="6" cy="18" r="3"/>
-      <circle cx="18" cy="12" r="3"/>
-      <path d="M9 6h3a3 3 0 0 1 3 3v0a3 3 0 0 0 3 3"/>
-      <path d="M9 18h3a3 3 0 0 0 3-3v0a3 3 0 0 1 3-3"/>
-    </symbol>
-    <symbol id="i-bolt" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2"/>
-    </symbol>
-    <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polygon points="12 2 2 7 12 12 22 7 12 2"/>
-      <polyline points="2 17 12 22 22 17"/>
-      <polyline points="2 12 12 17 22 12"/>
-    </symbol>
-    <symbol id="i-chev-left" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M15 18l-6-6 6-6"/>
-    </symbol>
-    <symbol id="i-chev-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M6 9l6 6 6-6"/>
-    </symbol>
-    <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="11" cy="11" r="7"/><path d="M16.5 16.5 21 21"/>
-    </symbol>
-    <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/>
-    </symbol>
-    <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <line x1="18" y1="20" x2="18" y2="10"/>
-      <line x1="12" y1="20" x2="12" y2="4"/>
-      <line x1="6" y1="20" x2="6" y2="14"/>
-      <line x1="2" y1="20" x2="22" y2="20"/>
-    </symbol>
-    <symbol id="i-flask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M10 2v7.31L4.1 19.46A2 2 0 0 0 5.8 22h12.4a2 2 0 0 0 1.7-2.54L14 9.31V2"/>
-      <line x1="8" y1="2" x2="16" y2="2"/>
-      <line x1="6.8" y1="15" x2="17.2" y2="15"/>
-    </symbol>
-    <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="12" cy="12" r="3"/>
-      <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/>
-    </symbol>
-    <symbol id="i-moon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
-    </symbol>
-    <symbol id="i-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="12" cy="12" r="5"/>
-      <line x1="12" y1="1" x2="12" y2="3"/>
-      <line x1="12" y1="21" x2="12" y2="23"/>
-      <line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/>
-      <line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/>
-      <line x1="1" y1="12" x2="3" y2="12"/>
-      <line x1="21" y1="12" x2="23" y2="12"/>
-      <line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/>
-      <line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/>
-    </symbol>
-    <symbol id="i-trash" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="3 6 5 6 21 6"/>
-      <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/>
-    </symbol>
-    <symbol id="i-cpu" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="4" y="4" width="16" height="16" rx="2"/>
-      <rect x="9" y="9" width="6" height="6"/>
-      <line x1="9" y1="1" x2="9" y2="4"/>
-      <line x1="15" y1="1" x2="15" y2="4"/>
-      <line x1="9" y1="20" x2="9" y2="23"/>
-      <line x1="15" y1="20" x2="15" y2="23"/>
-      <line x1="20" y1="9" x2="23" y2="9"/>
-      <line x1="20" y1="14" x2="23" y2="14"/>
-      <line x1="1" y1="9" x2="4" y2="9"/>
-      <line x1="1" y1="14" x2="4" y2="14"/>
-    </symbol>
-    <symbol id="i-swap" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="17 1 21 5 17 9"/>
-      <path d="M3 11V9a4 4 0 0 1 4-4h14"/>
-      <polyline points="7 23 3 19 7 15"/>
-      <path d="M21 13v2a4 4 0 0 1-4 4H3"/>
-    </symbol>
-    <symbol id="i-eye" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"/>
-      <circle cx="12" cy="12" r="3"/>
-    </symbol>
-    <symbol id="i-lock" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="3" y="11" width="18" height="11" rx="2" ry="2"/>
-      <path d="M7 11V7a5 5 0 0 1 10 0v4"/>
-    </symbol>
-    <symbol id="i-arrow-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <line x1="12" y1="19" x2="12" y2="5"/>
-      <polyline points="5 12 12 5 19 12"/>
-    </symbol>
-    <symbol id="i-stop" viewBox="0 0 24 24" fill="currentColor">
-      <rect x="6" y="6" width="12" height="12" rx="2"/>
-    </symbol>
-    <symbol id="i-bars" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
-      <line x1="3" y1="12" x2="21" y2="12"/>
-      <line x1="3" y1="6" x2="21" y2="6"/>
-      <line x1="3" y1="18" x2="21" y2="18"/>
-    </symbol>
-    <symbol id="i-copy" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
-      <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
-    </symbol>
-    <symbol id="i-thumb-up" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M14 9V5a3 3 0 0 0-3-3l-4 9v11h11.28a2 2 0 0 0 2-1.7l1.38-9a2 2 0 0 0-2-2.3zM7 22H4a2 2 0 0 1-2-2v-7a2 2 0 0 1 2-2h3"/>
-    </symbol>
-    <symbol id="i-thumb-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M10 15v4a3 3 0 0 0 3 3l4-9V2H5.72a2 2 0 0 0-2 1.7l-1.38 9a2 2 0 0 0 2 2.3zm7-13h3a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2h-3"/>
-    </symbol>
-    <symbol id="i-code" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="16 18 22 12 16 6"/>
-      <polyline points="8 6 2 12 8 18"/>
-    </symbol>
-    <symbol id="i-check" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="20 6 9 17 4 12"/>
-    </symbol>
-    <symbol id="i-folder" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"/>
-    </symbol>
-    <symbol id="i-scale" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <path d="M12 3v18"/>
-      <path d="M7 21h10"/>
-      <path d="M5 7h14"/>
-      <path d="M5 7l-3 7a3 3 0 0 0 6 0L5 7z"/>
-      <path d="M19 7l-3 7a3 3 0 0 0 6 0L19 7z"/>
-    </symbol>
-    <symbol id="i-trend-down" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <polyline points="23 18 13.5 8.5 8.5 13.5 1 6"/>
-      <polyline points="17 18 23 18 23 12"/>
-    </symbol>
-    <symbol id="i-dollar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
-      <line x1="12" y1="1" x2="12" y2="23"/>
-      <path d="M17 5H9.5a3.5 3.5 0 0 0 0 7h5a3.5 3.5 0 0 1 0 7H6"/>
-    </symbol>
-  </defs>
-</svg>
+  <!-- Functional 1.5px-Stroke UI & View Icons -->
+  <svg class="svg-sprite-defs" aria-hidden="true" focusable="false">
+    <defs>
+      <symbol id="i-sidebar" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <rect x="3" y="4" width="18" height="16" rx="3" />
+        <line x1="9" y1="4" x2="9" y2="20" />
+      </symbol>
+      <symbol id="i-search" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="11" cy="11" r="7" />
+        <line x1="20" y1="20" x2="16.2" y2="16.2" />
+      </symbol>
+      <symbol id="i-gear" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 0 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 0 1-4 0v-.1a1.7 1.7 0 0 0-1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 0 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 0 1 0-4h.1a1.7 1.7 0 0 0 1.5-1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 0 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 0 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 0 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 0 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z" />
+      </symbol>
+      <symbol id="i-close" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="18" y1="6" x2="6" y2="18" />
+        <line x1="6" y1="6" x2="18" y2="18" />
+      </symbol>
+      <symbol id="i-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <polyline points="6 9 12 15 18 9" />
+      </symbol>
+      <symbol id="i-send" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="12" y1="19" x2="12" y2="5" />
+        <polyline points="5 12 12 5 19 12" />
+      </symbol>
+      <symbol id="i-chat" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M5 18l-2 3V6a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2H5z" />
+      </symbol>
+      <symbol id="i-layers" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <polygon points="12 3 2 8 12 13 22 8 12 3" />
+        <polyline points="2 12.5 12 17.5 22 12.5" />
+        <polyline points="2 17 12 22 22 17" />
+      </symbol>
+      <symbol id="i-chart" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <line x1="5" y1="20" x2="5" y2="12" />
+        <line x1="12" y1="20" x2="12" y2="6" />
+        <line x1="19" y1="20" x2="19" y2="9" />
+      </symbol>
+      <symbol id="i-flask" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M9 3h6" />
+        <path d="M10 3v5l-5.2 9.2A2 2 0 0 0 6.5 20h11a2 2 0 0 0 1.7-2.8L14 8V3" />
+      </symbol>
+    </defs>
+  </svg>
 
-  <div class="app-layout" id="app-layout">
-    
-    <!-- ============================================================ -->
-    <!-- 1. J.A.R.V.I.S. CYBER-ENHANCED HUD SIDEBAR                    -->
-    <!-- ============================================================ -->
-    <aside class="sidebar" id="sidebar">
-      
-      <!-- Brand & Version Header -->
+  <!-- Screen-reader polite status announcements -->
+  <div id="sr-status" class="sr-only" aria-live="polite" aria-atomic="true"></div>
+
+  <div id="app-layout" class="app-shell">
+    <!-- Left Navigation & Conversation Sidebar -->
+    <aside id="sidebar" class="sidebar" aria-label="Workspace navigation">
       <div class="sidebar-header">
-        <div class="brand">
-          <div class="logo-icon" title="Smart LLM Switcher">
-            <svg class="icon-sym" aria-hidden="true" style="width:16px;height:16px;"><use href="#i-node-switch"/></svg>
+        <div class="brand-lockup">
+          <div class="brand-mark" aria-hidden="true">
+            <svg width="16" height="16"><use href="#i-layers" /></svg>
           </div>
-          <div class="brand-text">
-            <span class="brand-title">Smart LLM Switcher</span>
-            <span class="brand-tagline">Context-Aware Gateway</span>
+          <div class="brand-copy">
+            <div class="brand-name">ContextRoute</div>
+            <div class="brand-sub">Adaptive Tier Router</div>
           </div>
         </div>
-        <button class="btn-icon sidebar-collapse-btn" id="sidebar-collapse-btn" title="Collapse Sidebar [Ctrl+B]" aria-label="Collapse Sidebar">
-          <span class="icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-chev-left"/></svg></span>
+        <button id="sidebar-collapse-btn" type="button" class="btn-icon" title="Toggle sidebar" aria-label="Collapse sidebar">
+          <svg width="16" height="16"><use href="#i-sidebar" /></svg>
         </button>
       </div>
 
-      <!-- Action: New Conversation -->
-      <div class="sidebar-actions">
-        <button class="btn-new-chat" id="new-chat-btn" title="Start a new chat session [Ctrl+N]">
-          <div class="btn-new-chat-left">
-            <span class="plus-icon">＋</span>
-            <span class="btn-text">New Chat</span>
-          </div>
-          <span class="kbd-badge">⌘N</span>
+      <div class="sidebar-new-chat-wrap">
+        <button id="new-chat-btn" type="button" class="btn-primary new-chat-btn">
+          <span>New conversation</span>
+          <span class="kbd-chip">+</span>
         </button>
       </div>
 
-      <!-- Navigation Views -->
-      <div class="sidebar-nav-section">
-        <div class="nav-section-label">Workspace</div>
-        <button class="sidebar-nav-item active" id="nav-chat-btn" data-view="chat">
-          <span class="nav-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-chat"/></svg></span>
-          <span class="nav-text">Chat &amp; Router</span>
+      <nav class="sidebar-nav" aria-label="Primary views">
+        <button id="nav-chat-btn" type="button" class="sidebar-nav-item nav-btn active" data-view="chat">
+          <svg width="16" height="16" aria-hidden="true"><use href="#i-chat" /></svg>
+          <span>Chat</span>
         </button>
-        <button class="sidebar-nav-item" id="nav-registry-btn" data-view="registry">
-          <span class="nav-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-layers"/></svg></span>
-          <span class="nav-text">Model Registry &amp; Tiers</span>
-          <span class="nav-subtag">6 Arms</span>
+        <button id="nav-registry-btn" type="button" class="sidebar-nav-item nav-btn" data-view="registry">
+          <svg width="16" height="16" aria-hidden="true"><use href="#i-layers" /></svg>
+          <span>Models</span>
         </button>
-        <button class="sidebar-nav-item" id="nav-dashboard-btn" data-view="dashboard">
-          <span class="nav-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-chart"/></svg></span>
-          <span class="nav-text">Telemetry &amp; Metering</span>
-          <span class="nav-subtag">SQLite</span>
+        <button id="nav-dashboard-btn" type="button" class="sidebar-nav-item nav-btn" data-view="dashboard">
+          <svg width="16" height="16" aria-hidden="true"><use href="#i-chart" /></svg>
+          <span>Savings &amp; Health</span>
         </button>
-        <button class="sidebar-nav-item" id="nav-benchmark-btn" data-view="benchmark">
-          <span class="nav-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-flask"/></svg></span>
-          <span class="nav-text">Benchmark Lab</span>
-          <span class="nav-subtag">Eval</span>
+        <button id="nav-benchmark-btn" type="button" class="sidebar-nav-item nav-btn" data-view="benchmark">
+          <svg width="16" height="16" aria-hidden="true"><use href="#i-flask" /></svg>
+          <span>Benchmark Lab</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-sessions-header">
+        <span>Conversations</span>
+        <span id="sessions-count-badge" class="sessions-count-badge">0</span>
+      </div>
+
+      <div class="sidebar-search-wrap">
+        <input
+          id="session-search-input"
+          type="search"
+          class="sidebar-search-input"
+          placeholder="Filter conversations..."
+          aria-label="Filter conversations"
+        />
+        <button id="clear-search-btn" type="button" class="clear-search-btn hidden" title="Clear search" aria-label="Clear search">
+          <svg width="14" height="14" aria-hidden="true"><use href="#i-close" /></svg>
         </button>
       </div>
 
-      <!-- Session Search Filter -->
-      <div class="sidebar-search">
-        <div class="search-input-wrap">
-          <span class="search-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-search"/></svg></span>
-          <input type="text" id="session-search-input" placeholder="Search sessions..." autocomplete="off" />
-          <button class="btn-clear-search hidden" id="clear-search-btn" title="Clear search">✕</button>
-        </div>
-      </div>
+      <div id="session-list" class="session-list" role="list"></div>
 
-      <!-- Scrollable Conversation Sessions List -->
-      <div class="sidebar-sessions-section">
-        <div class="sessions-label-row">
-          <span class="sessions-label">Recent Sessions</span>
-          <span class="sessions-count" id="sessions-count-badge">0</span>
-        </div>
-        <div class="session-list" id="session-list">
-          <!-- Dynamic session items inserted here -->
-        </div>
-      </div>
-
-      <!-- Sidebar Footer with Status Telemetry Indicators -->
       <div class="sidebar-footer">
-        <div class="sidebar-telemetry-status">
-          <div class="telemetry-status-row">
-            <span class="telemetry-beacon online"></span>
-            <span class="telemetry-label">Gateway Online</span>
-          </div>
-          <div class="telemetry-status-row">
-            <span class="telemetry-val">TLS 1.3</span>
-          </div>
-        </div>
-
-        <button class="sidebar-footer-btn" id="open-settings-btn" title="Provider Settings &amp; API Keys">
-          <div class="footer-btn-left">
-            <span class="status-dot-indicator" id="sidebar-provider-dot" title="Checking providers..."></span>
-            <span class="footer-btn-text">Settings &amp; Keys</span>
-          </div>
-          <span class="gear-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-gear"/></svg></span>
+        <button id="open-settings-btn" type="button" class="sidebar-footer-btn">
+          <span class="sidebar-footer-label">
+            <svg width="15" height="15" aria-hidden="true"><use href="#i-gear" /></svg>
+            <span>Provider Keys &amp; Settings</span>
+          </span>
+          <span id="sidebar-provider-dot" class="status-dot" title="Provider status"></span>
         </button>
-        <div class="sidebar-footer-row">
-          <button class="btn-sidebar-tool" id="theme-toggle-btn" title="Toggle Theme (Dark / Light)">
-            <span class="theme-icon" id="theme-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-moon"/></svg></span>
-            <span class="tool-text" id="theme-text">Dark Mode</span>
-          </button>
-          <button class="btn-sidebar-tool danger" id="clear-all-sessions-btn" title="Clear conversation history">
-            <span class="trash-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-trash"/></svg></span>
-            <span class="tool-text">Clear All</span>
-          </button>
-        </div>
-      </div></aside>
-
-    <!-- Sidebar Backdrop for Mobile -->
-    <div class="sidebar-backdrop" id="sidebar-backdrop"></div>
-
-    <!-- ============================================================ -->
-    <!-- 2. MAIN CENTER STAGE (HOLOGRAPHIC HUD CANVAS)                -->
-    <!-- ============================================================ -->
-    <main class="main-canvas" id="main-canvas">
-      
-      <!-- Top Workspace Header -->
-      <header class="canvas-header">
-        <div class="header-left">
-          <button class="btn-icon sidebar-open-btn" id="sidebar-open-btn" title="Open Sidebar" aria-label="Open Sidebar">
-            <span class="icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-bars"/></svg></span>
-          </button>
-          <div class="workspace-crumb">
-            <span class="crumb-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-folder"/></svg></span>
-            <span class="crumb-project">smart-llm-router</span>
-            <span class="crumb-sep">/</span>
-            <span class="crumb-active-title" id="active-session-title">New Conversation</span>
+        <button id="theme-toggle-btn" type="button" class="sidebar-footer-btn">
+          <span class="sidebar-footer-label">
+            <span id="theme-icon" aria-hidden="true">Theme</span>
+            <span id="theme-text">Switch to Light</span>
+          </span>
+        </button>
+        <button id="clear-all-sessions-btn" type="button" class="sidebar-footer-btn">
+          <span>Clear chats</span>
+        </button>
+        <div id="clear-chats-menu" class="sidebar-clear-menu hidden" role="group" aria-label="Clear chat options">
+          <span>Choose which chats to remove:</span>
+          <div class="inline-confirm-actions">
+            <button id="clear-old-sessions-btn" type="button" class="btn-secondary btn-sm">Clear others</button>
+            <button id="confirm-clear-all-btn" type="button" class="btn-danger-ghost btn-sm">Clear all</button>
+            <button id="cancel-clear-all-btn" type="button" class="btn-ghost btn-sm">Cancel</button>
           </div>
+        </div>
+      </div>
+    </aside>
+
+    <div id="sidebar-backdrop" class="sidebar-backdrop" aria-hidden="true"></div>
+
+    <!-- Main Content Surface -->
+    <main id="main-canvas" class="main-canvas">
+      <header class="top-header">
+        <div class="header-left">
+          <button id="sidebar-open-btn" type="button" class="btn-icon mobile-menu-btn" title="Open sidebar" aria-label="Open sidebar">
+            <svg width="17" height="17"><use href="#i-sidebar" /></svg>
+          </button>
+          <span id="active-session-title" class="active-session-title">New Conversation</span>
+          <span id="header-strategy-badge" class="header-strategy-badge">Balanced</span>
         </div>
 
         <div class="header-right">
-          <!-- Strategy Pill Selector -->
-          <div class="strategy-badge-pill" id="header-strategy-badge" title="Active Routing Strategy">
-            <span class="pill-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-scale"/></svg></span>
-            <span class="pill-label">Balanced</span>
-          </div>
-          <!-- Real-Time Router Online Status -->
-          <div class="engine-status-pill" id="engine-status-badge" title="Provider Connectivity &amp; Routing Engine">
-            <span class="status-pulse-dot"></span>
-            <span class="status-text" id="engine-status-text">Router Online</span>
-          </div>
-          <!-- Quick Header Tools -->
-          <button class="btn-icon header-tool-btn" id="header-settings-btn" title="Settings &amp; API Keys"><svg class="icon-sym" aria-hidden="true"><use href="#i-gear"/></svg></button>
-          <button class="btn-icon header-tool-btn" id="header-theme-btn" title="Toggle Theme"><svg class="icon-sym" aria-hidden="true"><use href="#i-moon"/></svg></button>
-        </div></header>
+          <button id="header-kbd-trigger" type="button" class="header-kbd-trigger" title="Open command palette">
+            <svg width="14" height="14" aria-hidden="true"><use href="#i-search" /></svg>
+            <span>Jump</span>
+            <span class="kbd-chip" id="header-kbd-chip">Ctrl+K</span>
+          </button>
+          <span id="engine-status-badge" class="engine-status-badge" title="Router health">
+            <span class="status-dot" id="engine-status-dot"></span>
+            <span id="engine-status-text">Checking...</span>
+          </span>
+          <button id="header-theme-btn" type="button" class="btn-ghost btn-sm" aria-label="Toggle color theme">Theme</button>
+          <button id="header-settings-btn" type="button" class="btn-icon" title="Settings" aria-label="Open Settings">
+            <svg width="16" height="16"><use href="#i-gear" /></svg>
+          </button>
+        </div>
+      </header>
 
-      <!-- View Containers Wrapper -->
-      <div class="views-wrapper">
-        
-        <!-- ------------------------------------------------------------ -->
-        <!-- VIEW 1: CHAT & ROUTING STUDIO                                -->
-        <!-- ------------------------------------------------------------ -->
-        <section class="view-panel active" id="view-chat">
-          <div class="chat-canvas-inner">
-            
-            <!-- DIGITAL HUD TELEMETRY & ROUTING RIBBON (TOP STREAM) -->
-            <div class="architecture-ribbon" id="architecture-pipeline-card">
-              <div class="ribbon-bar">
-                
-                <!-- Topology Flow Nodes -->
-                <div class="topology-nodes-group">
-                  <div class="topology-node analyzer" id="pnode-analyzer" title="Feature Extractor &amp; LinUCB Contextual Bandit Router">
-                    <span class="top-node-icon">⚡</span>
-                    <span class="top-node-label">LinUCB</span>
-                    <span class="top-node-model" id="pnode-analyzer-state">Router Active</span>
-                  </div>
+      <!-- VIEW 1: Chat Workspace -->
+      <section id="view-chat" class="view-panel active" aria-label="Chat workspace">
+        <!-- Quiet Routing Status Strip -->
+        <div id="architecture-pipeline-card" class="pipeline-strip-shell">
+          <div class="pipeline-strip-inner">
+            <div class="pipeline-bar">
+              <div class="pipeline-summary">
+                <span id="pipeline-status-dot" class="pipeline-status-dot"></span>
+                <span id="pipeline-status-msg" class="pipeline-status-msg">Adaptive 6-tier router ready</span>
+                <span id="pipeline-escalation-pill" class="pipeline-escalation-pill hidden">
+                  <span id="pipeline-escalation-text">Escalated</span>
+                </span>
+              </div>
 
-                  <div class="topology-connector" id="pipeline-flow-connector" title="Dynamic Routing Pipeline">
-                    <svg class="conn-svg" width="20" height="8" viewBox="0 0 20 8" fill="none">
-                      <path d="M0 4h14m-3-2.5l3 2.5-3 2.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
-                    </svg>
-                  </div>
-
-                  <div class="topology-tiers-flow">
-                    <div class="topology-tier-node rnode-tier" id="pnode-tier_1" data-tier="tier_1" title="T1: Gemini 3.5 Flash-Lite (Fast / Routine)">
-                      <span class="node-tier-num">T1</span>
-                    </div>
-                    <div class="topology-tier-node rnode-tier" id="pnode-tier_2" data-tier="tier_2" title="T2: Groq GPT-OSS 20B (Fast General)">
-                      <span class="node-tier-num">T2</span>
-                    </div>
-                    <div class="topology-tier-node rnode-tier" id="pnode-tier_3" data-tier="tier_3" title="T3: Gemini 3.6 Flash (Balanced Workhorse)">
-                      <span class="node-tier-num">T3</span>
-                    </div>
-                    <div class="topology-tier-node rnode-tier" id="pnode-tier_4" data-tier="tier_4" title="T4: Groq Qwen3.8 27B (Coding Specialist)">
-                      <span class="node-tier-num">T4</span>
-                    </div>
-                    <div class="topology-tier-node rnode-tier" id="pnode-tier_5" data-tier="tier_5" title="T5: Groq GPT-OSS 120B (Deep Reasoning)">
-                      <span class="node-tier-num">T5</span>
-                    </div>
-                    <div class="topology-tier-node rnode-tier" id="pnode-tier_6" data-tier="tier_6" title="T6: Gemini 3.8 Flash (High Capability)">
-                      <span class="node-tier-num">T6</span>
-                    </div>
-                  </div>
+              <div class="pipeline-controls">
+                <div class="pipeline-node-pills" aria-label="Active routing tiers">
+                  <span id="pnode-analyzer" class="pnode">Analyzer <span id="pnode-analyzer-state">Ready</span></span>
+                  <span id="pipeline-flow-connector" class="sr-only">to</span>
+                  <button id="pnode-tier_1" type="button" class="pnode pnode-clickable" data-tier="tier_1" title="Inspect Tier 1 in Models">T1</button>
+                  <button id="pnode-tier_2" type="button" class="pnode pnode-clickable" data-tier="tier_2" title="Inspect Tier 2 in Models">T2</button>
+                  <button id="pnode-tier_3" type="button" class="pnode pnode-clickable" data-tier="tier_3" title="Inspect Tier 3 in Models">T3</button>
+                  <button id="pnode-tier_4" type="button" class="pnode pnode-clickable" data-tier="tier_4" title="Inspect Tier 4 in Models">T4</button>
+                  <button id="pnode-tier_5" type="button" class="pnode pnode-clickable" data-tier="tier_5" title="Inspect Tier 5 in Models">T5</button>
+                  <button id="pnode-tier_6" type="button" class="pnode pnode-clickable" data-tier="tier_6" title="Inspect Tier 6 in Models">T6</button>
                 </div>
 
-                <!-- Live Telemetry Status Pill -->
-                <div class="ribbon-status-group">
-                  <span class="status-indicator-dot" id="pipeline-status-dot"></span>
-                  <span class="ribbon-status-msg" id="pipeline-status-msg">LinUCB Bandit Active · 6 Arms Online</span>
-                  <div class="escalation-indicator-pill hidden" id="pipeline-escalation-pill">
-                    <span class="esc-icon">⚡</span>
-                    <span class="esc-text" id="pipeline-escalation-text">Escalated</span>
-                  </div>
+                <button id="ribbon-toggle-btn" type="button" class="ribbon-toggle-btn" aria-expanded="false" aria-controls="ribbon-drawer">
+                  <span>Tiers</span>
+                  <span id="ribbon-toggle-arrow" class="drawer-arrow" aria-hidden="true"><svg width="14" height="14"><use href="#i-chevron" /></svg></span>
+                </button>
+              </div>
+            </div>
+
+            <div id="ribbon-drawer" class="ribbon-drawer" aria-hidden="true">
+              <div class="ribbon-drawer-inner">
+                <div class="ribbon-drawer-grid">
+                  <button id="dnode-tier_1" type="button" class="drawer-tier-spec" data-tier="tier_1"></button>
+                  <button id="dnode-tier_2" type="button" class="drawer-tier-spec" data-tier="tier_2"></button>
+                  <button id="dnode-tier_3" type="button" class="drawer-tier-spec" data-tier="tier_3"></button>
+                  <button id="dnode-tier_4" type="button" class="drawer-tier-spec" data-tier="tier_4"></button>
+                  <button id="dnode-tier_5" type="button" class="drawer-tier-spec" data-tier="tier_5"></button>
+                  <button id="dnode-tier_6" type="button" class="drawer-tier-spec" data-tier="tier_6"></button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Editorial Conversation Scroll Container -->
+        <div id="chat-container" class="chat-scroll-area">
+          <div id="chat-messages" class="chat-messages"></div>
+          <button id="jump-latest-btn" type="button" class="jump-latest-btn hidden">
+            <span>Jump to latest</span>
+            <svg width="14" height="14" class="icon-flip-down" aria-hidden="true"><use href="#i-send" /></svg>
+          </button>
+        </div>
+
+        <!-- Unified Composer Area -->
+        <div class="composer-container">
+          <div class="composer-inner">
+            <div id="composer-quick-chips" class="composer-quick-chips"></div>
+
+            <!-- Live Route-Shift Preview Bar -->
+            <div id="route-preview-bar" class="route-preview-bar hidden" aria-live="polite">
+              <div class="route-preview-meta">
+                <span id="route-preview-badge" class="tier-pill" data-tier="tier_1">T1</span>
+                <span id="route-preview-text">Evaluating route...</span>
+              </div>
+              <button id="route-preview-explain-btn" type="button" class="btn-ghost btn-sm">Details</button>
+            </div>
+
+            <!-- Latency & Budget Constraints Popover -->
+            <div id="limits-popover" class="limits-popover hidden" role="region" aria-label="Request latency and budget constraints">
+              <div class="limits-popover-grid">
+                <div class="limit-field">
+                  <label for="limit-deadline-select">Response Speed Limit (Deadline)</label>
+                  <select id="limit-deadline-select">
+                    <option value="">No deadline limit</option>
+                    <option value="800">Fast (&le; 800 ms)</option>
+                    <option value="2000">Standard (&le; 2,000 ms)</option>
+                    <option value="5000">Deep (&le; 5,000 ms)</option>
+                  </select>
+                </div>
+                <div class="limit-field">
+                  <label for="limit-budget-select">Max Budget Per Request</label>
+                  <select id="limit-budget-select">
+                    <option value="">No budget cap</option>
+                    <option value="0.0005">Micro ($0.0005)</option>
+                    <option value="0.002">Standard ($0.0020)</option>
+                    <option value="0.01">Generous ($0.0100)</option>
+                  </select>
+                </div>
+              </div>
+              <div class="inline-confirm-actions">
+                <button id="clear-limits-btn" type="button" class="btn-ghost btn-sm">Reset limits</button>
+                <button id="close-limits-btn" type="button" class="btn-secondary btn-sm">Done</button>
+              </div>
+            </div>
+
+            <form id="composer-form" class="composer-card">
+              <textarea
+                id="query-input"
+                class="composer-textarea"
+                rows="1"
+                placeholder="Ask anything — the router selects the right model for your prompt..."
+                aria-label="Prompt input"
+              ></textarea>
+
+              <div class="composer-bottom-row">
+                <div class="composer-controls-left">
+                  <div id="composer-mode-pills" class="composer-mode-pills" role="group" aria-label="Routing strategy"></div>
+                  <select id="strategy-select" class="strategy-select-compact sr-only" aria-label="Routing strategy select">
+                    <option value="balanced">Balanced</option>
+                    <option value="lowest_cost">Lowest Cost</option>
+                    <option value="fastest">Fastest</option>
+                    <option value="highest_quality">Best Quality</option>
+                  </select>
+                  <button id="limits-popover-btn" type="button" class="composer-tool-btn" aria-expanded="false" aria-controls="limits-popover">
+                    <svg width="13" height="13" aria-hidden="true"><use href="#i-gear" /></svg>
+                    <span id="limits-btn-label">Limits</span>
+                  </button>
+                  <button id="route-preview-trigger-btn" type="button" class="composer-tool-btn">Preview choice</button>
                 </div>
 
-                <!-- Architecture Overview Toggle Button -->
-                <div class="ribbon-actions">
-                  <button type="button" class="btn-ribbon-toggle" id="ribbon-toggle-btn" title="Toggle 6-Tier Architecture Overview">
-                    <span>Model Matrix</span>
-                    <span class="toggle-arrow" id="ribbon-toggle-arrow">▾</span>
+                <div class="composer-controls-right">
+                  <span id="context-pill" class="context-pill" title="Active multi-turn context window">
+                    <span id="context-turn-count">0 turns</span>
+                    <button id="clear-context-btn" type="button" class="context-clear-btn" title="Start fresh context" aria-label="Reset context window">
+                      <svg width="12" height="12" aria-hidden="true"><use href="#i-close" /></svg>
+                    </button>
+                  </span>
+                  <span id="kbd-shortcut-hint" class="kbd-hint">Enter to send</span>
+                  <button id="send-stop-btn" type="submit" class="send-stop-btn" title="Send prompt" aria-label="Send prompt">
+                    <span id="send-btn-icon" aria-hidden="true"><svg width="16" height="16"><use href="#i-send" /></svg></span>
                   </button>
                 </div>
               </div>
-
-              <!-- Collapsible Tiers Drawer -->
-              <div class="ribbon-drawer collapsed" id="ribbon-drawer">
-                <div class="drawer-detail-grid">
-                  <!-- Decision Matrix Hub -->
-                  <div class="drawer-tier-spec decision-hub">
-                    <div class="dts-tag">Decision Matrix</div>
-                    <div class="dts-name">LinUCB Bandit</div>
-                    <div class="dts-telemetry">16D Vector · Ridge Regression</div>
-                  </div>
-
-                  <!-- T1 Node -->
-                  <div class="drawer-tier-spec" id="dnode-tier_1" data-tier="tier_1">
-                    <div class="dts-tag t1">T1: Gemini 3.5 Flash-Lite</div>
-                    <div class="dts-name">Routine Fastpass</div>
-                    <div class="dts-meter"><div class="meter-fill t1" style="width: 85%;"></div></div>
-                    <div class="dts-telemetry">Latency: ~300ms · $0.075/M</div>
-                  </div>
-
-                  <!-- T2 Node -->
-                  <div class="drawer-tier-spec" id="dnode-tier_2" data-tier="tier_2">
-                    <div class="dts-tag t2">T2: Groq GPT-OSS 20B</div>
-                    <div class="dts-name">Fast General</div>
-                    <div class="dts-meter"><div class="meter-fill t2" style="width: 95%;"></div></div>
-                    <div class="dts-telemetry">Latency: ~200ms · $0.10/M</div>
-                  </div>
-
-                  <!-- T3 Node -->
-                  <div class="drawer-tier-spec" id="dnode-tier_3" data-tier="tier_3">
-                    <div class="dts-tag t3">T3: Gemini 3.6 Flash</div>
-                    <div class="dts-name">Balanced Workhorse</div>
-                    <div class="dts-meter"><div class="meter-fill t3" style="width: 78%;"></div></div>
-                    <div class="dts-telemetry">Latency: ~450ms · $0.15/M</div>
-                  </div>
-
-                  <!-- T4 Node -->
-                  <div class="drawer-tier-spec" id="dnode-tier_4" data-tier="tier_4">
-                    <div class="dts-tag t4">T4: Groq Qwen3.8 27B</div>
-                    <div class="dts-name">Coding Specialist</div>
-                    <div class="dts-meter"><div class="meter-fill t4" style="width: 92%;"></div></div>
-                    <div class="dts-telemetry">Latency: ~320ms · $0.20/M</div>
-                  </div>
-
-                  <!-- T5 Node -->
-                  <div class="drawer-tier-spec" id="dnode-tier_5" data-tier="tier_5">
-                    <div class="dts-tag t5">T5: Groq GPT-OSS 120B</div>
-                    <div class="dts-name">Advanced Reasoning</div>
-                    <div class="dts-meter"><div class="meter-fill t5" style="width: 90%;"></div></div>
-                    <div class="dts-telemetry">Latency: ~480ms · $0.59/M</div>
-                  </div>
-
-                  <!-- T6 Node -->
-                  <div class="drawer-tier-spec" id="dnode-tier_6" data-tier="tier_6">
-                    <div class="dts-tag t6">T6: Gemini 3.8 Flash</div>
-                    <div class="dts-name">High Capability</div>
-                    <div class="dts-meter"><div class="meter-fill t6" style="width: 70%;"></div></div>
-                    <div class="dts-telemetry">Latency: ~600ms · $0.30/M</div>
-                  </div>
-                </div>
-              </div>
-            </div>
-
-            <!-- Chat Messages Container (Only Middle Container Scrolls) -->
-            <div class="chat-messages" id="chat-messages">
-              <!-- Dynamically populated by chat.js (Welcome Hero or Conversation turns) -->
-            </div>
-
-            <!-- Permanently Anchored Cybernetic Input Dock -->
-            <div class="composer-container">
-              
-              <!-- Quick Action Suggestion Chips -->
-              <div class="composer-quick-chips" id="composer-quick-chips">
-                <button type="button" class="composer-chip" data-query="Summarize the primary benefits of semantic caching in 2 bullet points." title="Summarize the primary benefits of semantic caching in 2 bullet points.">
-                  <span class="chip-icon">⚡</span>
-                  <span class="chip-text">Fast Caching</span>
-                </button>
-                <button type="button" class="composer-chip" data-query="Compare relational databases and document stores for high-throughput write workloads." title="Compare relational databases and document stores for high-throughput write workloads.">
-                  <span class="chip-icon">⚖️</span>
-                  <span class="chip-text">Database Workloads</span>
-                </button>
-                <button type="button" class="composer-chip" data-query="Write a thread-safe Python implementation of an LRU Cache with TTL expiration." title="Write a thread-safe Python implementation of an LRU Cache with TTL expiration.">
-                  <span class="chip-icon">🐍</span>
-                  <span class="chip-text">LRU Cache</span>
-                </button>
-                <button type="button" class="composer-chip" data-query="Prove that the square root of 2 is irrational and analyze its algebraic implications." title="Prove that the square root of 2 is irrational and analyze its algebraic implications.">
-                  <span class="chip-icon">📐</span>
-                  <span class="chip-text">Proof of √2</span>
-                </button>
-                <button type="button" class="composer-chip" data-query="Explain how context-aware LLM switching optimizes API costs and latency." title="Explain how context-aware LLM switching optimizes API costs and latency.">
-                  <span class="chip-icon">🚀</span>
-                  <span class="chip-text">Model Routing</span>
-                </button>
-              </div>
-
-              <!-- Input Dock Card -->
-              <form class="composer-card" id="composer-form">
-                <div class="composer-input-row">
-                  <textarea 
-                    id="query-input" 
-                    class="query-input" 
-                    rows="1" 
-                    placeholder="Ask a question or enter a prompt... (Shift+Enter for newline)"
-                    required
-                  ></textarea>
-                </div>
-
-                <!-- Integrated Bottom Action Toolbar -->
-                <div class="composer-action-toolbar">
-                  <div class="composer-toolbar-left">
-                    <div class="strategy-selector-wrapper">
-                      <div class="select-styled-wrap">
-                        <select id="strategy-select" class="strategy-select" title="Active Routing Strategy">
-                          <option value="balanced" selected>Balanced (LinUCB)</option>
-                          <option value="lowest_cost">Lowest Cost</option>
-                          <option value="fastest">Fastest Velocity</option>
-                          <option value="highest_quality">Frontier Quality</option>
-                        </select>
-                        <span class="strategy-dropdown-arrow">▾</span>
-                      </div>
-                      <div class="composer-mode-pills" id="composer-mode-pills" style="display:none;"></div>
-                    </div>
-
-                    <div class="context-pill" id="context-pill" title="Conversation Memory Window">
-                      <span class="context-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-cpu"/></svg></span>
-                      <span>MEM: <strong id="context-turn-count">0</strong></span>
-                      <button type="button" class="btn-clear-context" id="clear-context-btn" title="Reset Conversation Memory" aria-label="Clear Memory">
-                        ✕
-                      </button>
-                    </div>
-                  </div>
-
-                  <div class="composer-toolbar-right">
-                    <span class="kbd-hint" id="kbd-shortcut-hint" title="Send message (Enter or Cmd/Ctrl+Enter)"><kbd class="kbd-mod">⌘</kbd><kbd class="kbd-sym">↵</kbd></span>
-                    <button type="submit" id="send-stop-btn" class="btn-send-stop" title="Send Message (Enter)">
-                      <span class="btn-icon-inner" id="send-btn-icon">
-                        <svg class="icon-sym" aria-hidden="true"><use href="#i-arrow-up"/></svg>
-                      </span>
-                    </button>
-                  </div>
-                </div>
-              </form>
-            </div>
-
+            </form>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <!-- ------------------------------------------------------------ -->
-        <!-- VIEW 2: MODEL REGISTRY & TIERS (DYNAMIC LIVE CATALOG)        -->
-        <!-- ------------------------------------------------------------ -->
-        <section class="view-panel" id="view-registry">
-          <div class="registry-container">
-            <div class="view-header">
-              <div class="view-title-group">
-                <h2>Model Registry &amp; Architecture Tiers</h2>
-                <p class="subtitle">Live catalog of the 6 response model tiers and contextual bandit arms dynamically loaded from the backend registry.</p>
+      <!-- VIEW 2: Models & Provider Health -->
+      <section id="view-registry" class="view-panel" aria-label="Models catalog">
+        <div class="view-scroll-container">
+          <div class="view-inner">
+            <div class="view-header-row">
+              <div>
+                <h1 class="view-title">Model Catalog</h1>
+                <p class="view-subtitle">Live tiers, pricing per million tokens, measured speed, and best-fit workloads.</p>
               </div>
-              <button id="refresh-registry-btn" class="btn-secondary">
-                <span>↻</span> Refresh Catalog
-              </button>
-            </div>
-
-            <!-- Registry Overview Summary Cards -->
-            <div class="registry-summary-grid">
-              <div class="summary-card">
-                <span class="card-title">Active Models</span>
-                <span class="big-metric" id="reg-total-models">6</span>
-                <span class="card-desc">6 Calibrated Model Arms</span>
-              </div>
-              <div class="summary-card">
-                <span class="card-title">Token Pricing Range</span>
-                <span class="big-metric text-green" id="reg-price-range">$0.05 – $1.20</span>
-                <span class="card-desc">USD per 1M tokens (In / Out)</span>
-              </div>
-              <div class="summary-card">
-                <span class="card-title">Fastest Response</span>
-                <span class="big-metric text-blue" id="reg-min-lat">~200 ms</span>
-                <span class="card-desc">Tier 2 Groq GPT-OSS 20B</span>
-              </div>
-              <div class="summary-card">
-                <span class="card-title">Max Context Window</span>
-                <span class="big-metric" id="reg-max-context">1,000,000</span>
-                <span class="card-desc">Google Gemini Architecture</span>
+              <div class="view-actions">
+                <button id="refresh-registry-btn" type="button" class="btn-secondary">Refresh catalog</button>
               </div>
             </div>
 
-            <!-- Dynamic Model Registry Table -->
-            <div class="panel-card table-panel">
+            <div id="provider-ping-strip" class="provider-ping-strip">
+              <span class="text-muted">Checking provider status...</span>
+            </div>
+
+            <div class="summary-metrics-grid">
+              <div class="metric-card">
+                <span class="metric-label">Active Models</span>
+                <span id="reg-total-models" class="metric-value">--</span>
+                <span class="metric-sub">Across 6 adaptive tiers</span>
+              </div>
+              <div class="metric-card">
+                <span class="metric-label">Input Price Range</span>
+                <span id="reg-price-range" class="metric-value">--</span>
+                <span class="metric-sub">USD per 1M input tokens</span>
+              </div>
+              <div class="metric-card">
+                <span class="metric-label">Fastest Base Latency</span>
+                <span id="reg-min-lat" class="metric-value">--</span>
+                <span class="metric-sub">Lowest catalog response delay</span>
+              </div>
+              <div class="metric-card">
+                <span class="metric-label">Max Context Window</span>
+                <span id="reg-max-context" class="metric-value">--</span>
+                <span class="metric-sub">Long-document capacity</span>
+              </div>
+            </div>
+
+            <div class="table-card">
               <div class="table-header">
-                <div class="table-title-group">
-                  <h3>Active Multi-Tier Specifications</h3>
-                  <span class="table-hint">Synchronized in real time with <code>app/registry.py</code></span>
+                <div>
+                  <div class="table-title">Routable Models &amp; Benchmarks</div>
+                  <div class="table-subtitle">Click a tier or Try in chat to test a workload in conversation</div>
                 </div>
               </div>
               <div class="table-responsive">
-                <table class="data-table" id="registry-table">
+                <table id="registry-table" class="data-table">
                   <thead>
                     <tr>
                       <th>Tier</th>
-                      <th>Model Name</th>
+                      <th>Model</th>
                       <th>Provider</th>
+                      <th>Best For</th>
                       <th>Quality</th>
-                      <th>Reasoning</th>
-                      <th>Coding</th>
-                      <th>Price per 1M (In / Out)</th>
-                      <th>Latency</th>
-                      <th>Context Window</th>
-                      <th>Status</th>
+                      <th class="text-right">Input / Output ($/1M)</th>
+                      <th class="text-right">Latency</th>
+                      <th class="text-right">Context</th>
+                      <th class="text-right">Action</th>
                     </tr>
                   </thead>
                   <tbody id="registry-table-body">
-                    <tr><td colspan="10" class="empty-state">Loading registered models from backend...</td></tr>
+                    <tr><td colspan="9" class="empty-cell">Loading model catalog...</td></tr>
                   </tbody>
                 </table>
               </div>
             </div>
 
-            <!-- Architecture Tier Breakdown Cards Grid -->
-            <div class="panel-card" style="margin-top: 24px;">
-              <div class="table-header">
-                <div class="table-title-group">
-                  <h3>Tier Role &amp; Specialization Guidelines</h3>
-                  <span class="table-hint">How the LinUCB Contextual Bandit routes incoming queries to optimal model arms</span>
-                </div>
-              </div>
-              <div class="tier-guidelines-grid" id="tier-guidelines-grid">
-                <!-- Dynamically populated or rendered -->
-              </div>
+            <div>
+              <h2 class="table-title">Routing Tier Playbook</h2>
+              <p class="table-subtitle">Click any example prompt to test that tier directly in Chat.</p>
             </div>
-
+            <div id="tier-guidelines-grid" class="tier-guidelines-grid"></div>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <!-- ------------------------------------------------------------ -->
-        <!-- VIEW 3: TELEMETRY & TRANSACTION METERING DASHBOARD           -->
-        <!-- ------------------------------------------------------------ -->
-        <section class="view-panel" id="view-dashboard">
-          <div class="dashboard-container">
-            <div class="view-header">
-              <div class="view-title-group">
-                <h2>Real-Time Telemetry &amp; Metering</h2>
-                <p class="subtitle">Auditable transaction telemetry and cost optimization metrics recorded in SQLite <code>data/metrics.db</code>.</p>
+      <!-- VIEW 3: Savings & Health Dashboard -->
+      <section id="view-dashboard" class="view-panel" aria-label="Savings and health dashboard">
+        <div class="view-scroll-container">
+          <div class="view-inner">
+            <div class="view-header-row">
+              <div>
+                <h1 class="view-title">Savings &amp; Health</h1>
+                <p class="view-subtitle">Cost saved versus an always-frontier baseline, response speed, and recent route traces.</p>
               </div>
-              <button id="refresh-dashboard-btn" class="btn-secondary">
-                <span>↻</span> Refresh Telemetry
-              </button>
-            </div>
-
-            <!-- Executive KPI Cards Grid -->
-            <div class="metrics-grid">
-              <div class="metric-card">
-                <span class="metric-label">Total Requests</span>
-                <span class="metric-val" id="stat-total-requests">0</span>
-                <span class="metric-sub" id="stat-success-rate">Success: —</span>
-              </div>
-              <div class="metric-card highlight-savings">
-                <span class="metric-label">Cumulative Cost Savings</span>
-                <span class="metric-val text-green" id="stat-savings-usd">$0.000000</span>
-                <span class="metric-sub text-green" id="stat-savings-pct">0.0% savings vs Tier 6 baseline</span>
-              </div>
-              <div class="metric-card">
-                <span class="metric-label">Average Total Latency</span>
-                <span class="metric-val" id="stat-avg-latency">0 ms</span>
-                <span class="metric-sub" id="stat-analyzer-latency">Routing + Generation</span>
-              </div>
-              <div class="metric-card">
-                <span class="metric-label">Total Incurred Cost</span>
-                <span class="metric-val" id="stat-total-cost">$0.000000</span>
-                <span class="metric-sub" id="stat-baseline-cost">Tier 6 Baseline: $0.000000</span>
-              </div>
-              <div class="metric-card">
-                <span class="metric-label">Tokens Metered</span>
-                <span class="metric-val" id="stat-total-tokens">0</span>
-                <span class="metric-sub">Exact billing token count</span>
-              </div>
-              <div class="metric-card">
-                <span class="metric-label">Adaptive Escalations &amp; Fallbacks</span>
-                <span class="metric-val" id="stat-fallbacks">0</span>
-                <span class="metric-sub" id="stat-escalations-sub">0 escalations · 0 failovers</span>
+              <div class="view-actions">
+                <span id="dashboard-filter-pill" class="filter-chip-active hidden">
+                  <span id="dashboard-filter-label">Filtered</span>
+                  <button id="dashboard-clear-filter-btn" type="button" class="context-clear-btn" aria-label="Clear filter">
+                    <svg width="12" height="12" aria-hidden="true"><use href="#i-close" /></svg>
+                  </button>
+                </span>
+                <button id="refresh-dashboard-btn" type="button" class="btn-secondary">Refresh metrics</button>
               </div>
             </div>
 
-            <!-- Distribution Visualizers Grid -->
-            <div class="dashboard-panels-grid">
-              <div class="panel-card">
-                <h3>6-Tier Architecture Distribution</h3>
-                <div id="chart-tier-dist" class="bar-chart-container"></div>
+            <div id="dashboard-outcome-banner" class="outcome-banner">
+              <span>Run your first prompt in Chat to measure real routing savings and response times.</span>
+            </div>
+
+            <div class="kpi-grid">
+              <div class="kpi-card">
+                <span class="kpi-label">Total Requests</span>
+                <span id="stat-total-requests" class="kpi-value">--</span>
+                <span id="stat-success-rate" class="kpi-sub">Success rate --</span>
               </div>
-              <div class="panel-card">
-                <h3>Provider &amp; Model Share</h3>
-                <div id="chart-model-dist" class="bar-chart-container"></div>
+              <div class="kpi-card highlight">
+                <span class="kpi-label">Estimated Cost Saved</span>
+                <span id="stat-savings-usd" class="kpi-value">--</span>
+                <span id="stat-savings-pct" class="kpi-sub">-- vs Frontier baseline</span>
               </div>
-              <div class="panel-card">
-                <h3>Task Type Classification</h3>
-                <div id="chart-task-dist" class="bar-chart-container"></div>
+              <div class="kpi-card">
+                <span class="kpi-label">Latency &amp; TTFT</span>
+                <span id="stat-avg-latency" class="kpi-value">--</span>
+                <span id="stat-analyzer-latency" class="kpi-sub">Classifier overhead --</span>
               </div>
-              <div class="panel-card">
-                <h3>Complexity Breakdown</h3>
-                <div id="chart-complexity-dist" class="bar-chart-container"></div>
+              <div class="kpi-card">
+                <span class="kpi-label">Spend &amp; Fallbacks</span>
+                <span id="stat-total-cost" class="kpi-value">--</span>
+                <span id="stat-baseline-cost" class="kpi-sub">Baseline --</span>
+                <span id="stat-total-tokens" class="kpi-sub">Tokens --</span>
+                <span id="stat-fallbacks" class="kpi-sub">Fallbacks --</span>
+                <span id="stat-escalations-sub" class="kpi-sub">Escalations --</span>
               </div>
             </div>
 
-            <!-- LinUCB Multi-Armed Bandit Telemetry Panel -->
-            <div class="panel-card table-panel" style="margin-bottom: 24px;">
+            <div class="charts-grid">
+              <div class="chart-card">
+                <div class="chart-card-head">
+                  <h2 class="chart-title">Requests by Tier</h2>
+                  <span class="text-muted">Click a tier to filter log</span>
+                </div>
+                <div id="chart-tier-dist" class="dist-bars"></div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-card-head">
+                  <h2 class="chart-title">Requests by Model</h2>
+                </div>
+                <div id="chart-model-dist" class="dist-bars"></div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-card-head">
+                  <h2 class="chart-title">Detected Task Types</h2>
+                </div>
+                <div id="chart-task-dist" class="dist-bars"></div>
+              </div>
+              <div class="chart-card">
+                <div class="chart-card-head">
+                  <h2 class="chart-title">Complexity Buckets</h2>
+                </div>
+                <div id="chart-complexity-dist" class="dist-bars"></div>
+              </div>
+            </div>
+
+            <div class="table-card">
               <div class="table-header">
-                <div class="table-title-group">
-                  <h3>LinUCB Contextual Bandit Telemetry &amp; Online Learning</h3>
-                  <span class="table-hint">Upper Confidence Bound (UCB) online ridge regression parameters, arm pull counts, and cumulative reward feedback</span>
+                <div>
+                  <div class="table-title">Bandit Reward Performance by Model</div>
+                  <div class="table-subtitle">Quality-speed-cost reward updated from your feedback and completed requests</div>
                 </div>
               </div>
               <div class="table-responsive">
-                <table class="data-table" id="bandit-arms-table">
+                <table id="bandit-arms-table" class="data-table">
                   <thead>
                     <tr>
-                      <th>Tier Arm</th>
-                      <th>Model ID</th>
-                      <th>Pull Count</th>
-                      <th>Total Reward (Σ R)</th>
-                      <th>Mean Reward (R̄)</th>
-                      <th>Exploration (α)</th>
-                      <th>Learning Status</th>
+                      <th>Model / Arm</th>
+                      <th>Tier</th>
+                      <th class="text-right">Selections</th>
+                      <th class="text-right">Avg Reward</th>
+                      <th class="text-right">Success</th>
                     </tr>
                   </thead>
                   <tbody id="bandit-arms-tbody">
-                    <tr><td colspan="7" class="empty-state">Loading LinUCB bandit parameters...</td></tr>
+                    <tr><td colspan="5" class="empty-cell">No feedback recorded yet</td></tr>
                   </tbody>
                 </table>
               </div>
             </div>
 
-            <!-- Live Transaction History Table -->
-            <div class="panel-card table-panel">
+            <div class="table-card">
               <div class="table-header">
-                <div class="table-title-group">
-                  <h3>Transaction Audit Trail</h3>
-                  <span class="table-hint">Live records from SQLite database. Click any row to inspect complete routing scoreboard &amp; tokens.</span>
+                <div>
+                  <div class="table-title">Recent Request Audit Log</div>
+                  <div class="table-subtitle">Inspect the exact 16D scoring vector or reopen any prompt in Chat</div>
                 </div>
               </div>
               <div class="table-responsive">
-                <table class="data-table" id="history-table">
+                <table id="history-table" class="data-table">
                   <thead>
                     <tr>
                       <th>Time</th>
-                      <th>Query</th>
-                      <th>Task Type</th>
-                      <th>Complexity</th>
-                      <th>Served Model &amp; Tier</th>
-                      <th>Latency</th>
-                      <th>Cost (USD)</th>
-                      <th>Fallback</th>
-                      <th>Status</th>
+                      <th>Prompt</th>
+                      <th>Task</th>
+                      <th>Tier &amp; Model</th>
+                      <th>Outcome</th>
+                      <th class="text-right">Latency</th>
+                      <th class="text-right">Cost / Saved</th>
+                      <th class="text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody id="history-tbody">
-                    <tr><td colspan="9" class="empty-state">Loading transaction audit trail...</td></tr>
+                    <tr><td colspan="8" class="empty-cell">Loading recent requests...</td></tr>
                   </tbody>
                 </table>
               </div>
             </div>
           </div>
-        </section>
+        </div>
+      </section>
 
-        <!-- ------------------------------------------------------------ -->
-        <!-- VIEW 4: RESEARCH BENCHMARK LAB                               -->
-        <!-- ------------------------------------------------------------ -->
-        <section class="view-panel" id="view-benchmark">
-          <div class="benchmark-container">
-            <div class="view-header">
-              <div class="view-title-group">
-                <h2>Research Benchmark Lab</h2>
-                <p class="subtitle">Empirical evaluation comparing Baseline 1 (Uniform Tier 6 Gemini 3.8 Flash), Baseline 2 (Static Routing), and our Context-Aware Smart LLM Switcher.</p>
+      <!-- VIEW 4: Benchmark Lab -->
+      <section id="view-benchmark" class="view-panel" aria-label="Benchmark lab">
+        <div class="view-scroll-container">
+          <div class="view-inner">
+            <div class="view-header-row">
+              <div>
+                <h1 class="view-title">Benchmark Lab</h1>
+                <p class="view-subtitle">Simulate routing across realistic query workloads and compare cost and latency against an always-frontier model.</p>
               </div>
-              <button id="run-benchmark-btn" class="btn-primary">
-                <span>▶</span> Run Multi-Domain Benchmark
-              </button>
-            </div>
-
-            <!-- Benchmark KPI Summary Cards -->
-            <div class="benchmark-summary-grid" id="benchmark-summary-cards" style="display:none;">
-              <div class="summary-card highlight">
-                <span class="card-title">Overall Cost Reduction</span>
-                <span class="big-metric text-green" id="bm-overall-savings">0%</span>
-                <span class="card-desc" id="bm-saved-dollars">$0.00 saved vs Baseline 1</span>
-              </div>
-              <div class="summary-card">
-                <span class="card-title">Latency Speedup</span>
-                <span class="big-metric text-blue" id="bm-overall-speedup">0%</span>
-                <span class="card-desc">Turnaround acceleration</span>
-              </div>
-              <div class="summary-card">
-                <span class="card-title">Smart Router Cost</span>
-                <span class="big-metric" id="bm-smart-cost">$0.00</span>
-                <span class="card-desc" id="bm-baseline-cost">vs Baseline 1: $0.00</span>
+              <div class="view-actions">
+                <button id="export-bm-csv-btn" type="button" class="btn-ghost" disabled>Export CSV</button>
+                <button id="export-bm-json-btn" type="button" class="btn-ghost" disabled>Export JSON</button>
+                <button id="run-benchmark-btn" type="button" class="btn-primary">Run Suite</button>
               </div>
             </div>
 
-            <!-- Evaluation Matrix Table -->
-            <div class="panel-card table-panel">
+            <div class="benchmark-controls-bar">
+              <div class="benchmark-presets" role="group" aria-label="Workload filter">
+                <button type="button" class="preset-pill active" data-preset="all">All Scenarios</button>
+                <button type="button" class="preset-pill" data-preset="code">Code Heavy</button>
+                <button type="button" class="preset-pill" data-preset="reasoning">Deep Reasoning</button>
+                <button type="button" class="preset-pill" data-preset="budget">Budget Micro-Tasks</button>
+              </div>
+              <span id="bm-preset-status" class="text-muted">Simulated comparative evaluation</span>
+            </div>
+
+            <div id="benchmark-summary-cards" class="benchmark-summary-cards">
+              <div class="bm-card">
+                <span class="bm-card-label">Evaluation Mode</span>
+                <span id="bm-eval-mode" class="bm-card-value">--</span>
+                <span id="bm-eval-sub" class="bm-card-sub">Simulated comparative run</span>
+              </div>
+              <div class="bm-card">
+                <span class="bm-card-label">Quality Retention</span>
+                <span id="bm-quality-retention" class="bm-card-value">--%</span>
+                <span id="bm-quality-sub" class="bm-card-sub">Tier-matched quality vs frontier</span>
+              </div>
+              <div class="bm-card accent">
+                <span class="bm-card-label">Cost Reduction</span>
+                <span id="bm-overall-savings" class="bm-card-value">--%</span>
+                <span id="bm-saved-dollars" class="bm-card-sub">Run suite to compute</span>
+              </div>
+              <div class="bm-card">
+                <span class="bm-card-label">Speedup</span>
+                <span id="bm-overall-speedup" class="bm-card-value">--%</span>
+                <span id="bm-speedup-sub" class="bm-card-sub">Average latency reduction</span>
+              </div>
+            </div>
+
+            <div id="benchmark-takeaway" class="benchmark-takeaway">
+              Run the suite to inspect tier assignments, estimated savings, and latency trade-offs across workloads.
+            </div>
+
+            <div class="table-card">
               <div class="table-header">
-                <div class="table-title-group">
-                  <h3>Benchmark Evaluation Matrix</h3>
-                  <span class="table-hint">Side-by-side cost and latency comparison across query domains</span>
+                <div>
+                  <div class="table-title">Scenario Evaluation Matrix</div>
+                  <div class="table-subtitle">Click any prompt to test it live in Chat</div>
                 </div>
               </div>
               <div class="table-responsive">
-                <table class="data-table benchmark-table" id="benchmark-table">
+                <table id="benchmark-table" class="data-table">
                   <thead>
                     <tr>
-                      <th>Domain</th>
-                      <th>Sample Prompt</th>
-                      <th>Baseline 1 (Tier 6)</th>
-                      <th>Baseline 2 (Static Routing)</th>
-                      <th>Smart Switcher</th>
-                      <th>Latency Speedup</th>
-                      <th>Cost Reduction</th>
+                      <th>Scenario Prompt</th>
+                      <th>Category</th>
+                      <th>Complexity</th>
+                      <th>Routed Tier &amp; Model</th>
+                      <th class="text-right">Smart Latency</th>
+                      <th class="text-right">Baseline Latency</th>
+                      <th class="text-right">Saved</th>
                     </tr>
                   </thead>
                   <tbody id="benchmark-tbody">
-                    <tr>
-                      <td colspan="7" class="empty-state">
-                        Click "Run Multi-Domain Benchmark" to execute the comparative evaluation suite.
-                      </td>
-                    </tr>
+                    <tr><td colspan="7" class="empty-cell">Click Run Suite to evaluate routing scenarios</td></tr>
                   </tbody>
                 </table>
               </div>
             </div>
           </div>
-        </section>
-
-      </div>
+        </div>
+      </section>
     </main>
-
   </div>
 
-  <!-- ============================================================ -->
-  <!-- 3. SETTINGS & PROVIDER CONFIGURATION MODAL                   -->
-  <!-- ============================================================ -->
-  <div class="modal hidden" id="settings-modal">
-    <div class="modal-backdrop" id="settings-backdrop"></div>
-    <div class="modal-content settings-modal-content">
-      
-      <!-- Modal Header -->
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <h3><svg class="icon-sym" aria-hidden="true"><use href="#i-gear"/></svg> Provider Settings &amp; API Keys</h3>
-          <p class="modal-subtitle">Configure provider API credentials and endpoints for the 6 Architecture Tiers.</p>
-        </div>
-        <button class="btn-close" id="close-settings-btn" aria-label="Close Settings">✕</button>
+  <!-- Native Accessible Settings <dialog> -->
+  <dialog id="settings-modal" class="app-dialog" aria-labelledby="settings-dialog-title">
+    <div id="settings-backdrop" class="sr-only"></div>
+    <div class="dialog-header">
+      <div>
+        <h2 id="settings-dialog-title" class="dialog-title">Provider Keys &amp; Routing Preferences</h2>
       </div>
-
-      <!-- Modal Body with Provider Tabs -->
-      <div class="modal-body settings-body">
-        
-        <!-- Provider Navigation Tabs -->
-        <div class="settings-nav-tabs">
-          <button class="settings-tab active" data-tab="gemini">Google Gemini (T1, T3, T6)</button>
-          <button class="settings-tab" data-tab="groq">Groq LPU (T2, T4, T5)</button>
-          <button class="settings-tab" data-tab="tiers">6-Tier Mapping</button>
-          <button class="settings-tab" data-tab="openrouter">OpenRouter (Optional)</button>
-          <button class="settings-tab" data-tab="openai">OpenAI (Optional)</button>
-          <button class="settings-tab" data-tab="custom">Custom Endpoint</button>
-        </div>
-
-        <!-- Provider Tab Panels -->
-        <div class="settings-panels-container">
-          
-          <!-- TAB 1: Google Gemini -->
-          <div class="settings-panel active" id="tab-gemini">
-            <div class="panel-desc">
-              <strong>Google Gemini</strong> powers <strong>Tier 1 (Gemini 3.5 Flash-Lite)</strong>, <strong>Tier 3 (Gemini 3.6 Flash)</strong>, and <strong>Tier 6 (Gemini 3.8 Flash)</strong>.
-            </div>
-            <div class="form-group">
-              <label for="key-gemini">Gemini API Key</label>
-              <div class="input-password-wrap">
-                <input type="password" id="key-gemini" placeholder="AIzaSy..." autocomplete="off" />
-                <button type="button" class="btn-toggle-mask" data-target="key-gemini" title="Show/Hide Key"><svg class='icon-sym' aria-hidden='true'><use href='#i-eye'/></svg></button>
-              </div>
-              <span class="field-hint">Leave blank to use the server-side GEMINI_API_KEY from .env</span>
-            </div>
-            <div class="form-row-3">
-              <div class="form-group">
-                <label for="model-gemini-tier1">Tier 1 Model</label>
-                <input type="text" id="model-gemini-tier1" value="gemini-3.5-flash-lite" />
-              </div>
-              <div class="form-group">
-                <label for="model-gemini-tier3">Tier 3 Model</label>
-                <input type="text" id="model-gemini-tier3" value="gemini-3.6-flash" />
-              </div>
-              <div class="form-group">
-                <label for="model-gemini-tier6">Tier 6 Model</label>
-                <input type="text" id="model-gemini-tier6" value="gemini-3.8-flash" />
-              </div>
-            </div>
-            <div class="test-connection-row">
-              <button type="button" class="btn-test-conn" id="test-btn-gemini" data-provider="gemini">
-                <span><svg class="icon-sym" aria-hidden="true"><use href="#i-bolt"/></svg></span> Test Gemini Connection
-              </button>
-              <span class="status-test-badge" id="status-gemini-test">Not tested</span>
-            </div>
-          </div>
-
-          <!-- TAB 2: Groq LPU -->
-          <div class="settings-panel" id="tab-groq">
-            <div class="panel-desc">
-              <strong>Groq LPU</strong> delivers ultra-high token velocity for <strong>Tier 2 (GPT-OSS 20B)</strong>, <strong>Tier 4 (Qwen3.8 27B Coding)</strong>, and <strong>Tier 5 (GPT-OSS 120B Reasoning)</strong>.
-            </div>
-            <div class="form-group">
-              <label for="key-groq">Groq API Key</label>
-              <div class="input-password-wrap">
-                <input type="password" id="key-groq" placeholder="gsk_..." autocomplete="off" />
-                <button type="button" class="btn-toggle-mask" data-target="key-groq" title="Show/Hide Key"><svg class='icon-sym' aria-hidden='true'><use href='#i-eye'/></svg></button>
-              </div>
-              <span class="field-hint">Leave blank to use server-side GROQ_API_KEY from .env</span>
-            </div>
-            <div class="form-row-3">
-              <div class="form-group">
-                <label for="model-groq-tier2">Tier 2 Model</label>
-                <input type="text" id="model-groq-tier2" value="openai/gpt-oss-20b" />
-              </div>
-              <div class="form-group">
-                <label for="model-groq-tier4">Tier 4 Model</label>
-                <input type="text" id="model-groq-tier4" value="qwen/qwen3.8-27b" />
-              </div>
-              <div class="form-group">
-                <label for="model-groq-tier5">Tier 5 Model</label>
-                <input type="text" id="model-groq-tier5" value="openai/gpt-oss-120b" />
-              </div>
-            </div>
-            <div class="test-connection-row">
-              <button type="button" class="btn-test-conn" id="test-btn-groq" data-provider="groq">
-                <span><svg class="icon-sym" aria-hidden="true"><use href="#i-bolt"/></svg></span> Test Groq Connection
-              </button>
-              <span class="status-test-badge" id="status-groq-test">Not tested</span>
-            </div>
-          </div>
-
-          <!-- TAB 3: 6-Tier Architecture Overview -->
-          <div class="settings-panel" id="tab-tiers">
-            <div class="panel-desc">
-              Active configuration for the <strong>6 Model Response Tiers</strong> in the current runtime environment.
-            </div>
-            <div class="form-grid-2">
-              <div class="form-group">
-                <label>Tier 1: Lightweight / Fast</label>
-                <input type="text" id="override-tier1" value="gemini-3.5-flash-lite" readonly />
-              </div>
-              <div class="form-group">
-                <label>Tier 2: Fast General Purpose</label>
-                <input type="text" id="override-tier2" value="openai/gpt-oss-20b" readonly />
-              </div>
-              <div class="form-group">
-                <label>Tier 3: Balanced</label>
-                <input type="text" id="override-tier3" value="gemini-3.6-flash" readonly />
-              </div>
-              <div class="form-group">
-                <label>Tier 4: Coding Specialist</label>
-                <input type="text" id="override-tier4" value="qwen/qwen3.8-27b" readonly />
-              </div>
-              <div class="form-group">
-                <label>Tier 5: Advanced Reasoning</label>
-                <input type="text" id="override-tier5" value="openai/gpt-oss-120b" readonly />
-              </div>
-              <div class="form-group">
-                <label>Tier 6: High Capability (Gemini)</label>
-                <input type="text" id="override-tier6" value="gemini-3.8-flash (fallback: gemini-3.5-flash)" readonly />
-              </div>
-            </div>
-          </div>
-
-          <!-- TAB 4: OpenRouter -->
-          <div class="settings-panel" id="tab-openrouter">
-            <div class="panel-desc">
-              <strong>OpenRouter Gateway</strong> for backup model routing or alternative base models.
-            </div>
-            <div class="form-group">
-              <label for="key-openrouter">OpenRouter API Key</label>
-              <div class="input-password-wrap">
-                <input type="password" id="key-openrouter" placeholder="sk-or-v1-..." autocomplete="off" />
-                <button type="button" class="btn-toggle-mask" data-target="key-openrouter" title="Show/Hide Key"><svg class='icon-sym' aria-hidden='true'><use href='#i-eye'/></svg></button>
-              </div>
-            </div>
-            <div class="test-connection-row">
-              <button type="button" class="btn-test-conn" id="test-btn-openrouter" data-provider="openrouter">
-                <span><svg class="icon-sym" aria-hidden="true"><use href="#i-bolt"/></svg></span> Test OpenRouter Connection
-              </button>
-              <span class="status-test-badge" id="status-openrouter-test">Not tested</span>
-            </div>
-          </div>
-
-          <!-- TAB 5: OpenAI -->
-          <div class="settings-panel" id="tab-openai">
-            <div class="panel-desc">
-              <strong>OpenAI Direct</strong> gateway for GPT-4o, GPT-4o-mini, and o-series models.
-            </div>
-            <div class="form-group">
-              <label for="key-openai">OpenAI API Key</label>
-              <div class="input-password-wrap">
-                <input type="password" id="key-openai" placeholder="sk-proj-..." autocomplete="off" />
-                <button type="button" class="btn-toggle-mask" data-target="key-openai" title="Show/Hide Key"><svg class='icon-sym' aria-hidden='true'><use href='#i-eye'/></svg></button>
-              </div>
-            </div>
-            <div class="test-connection-row">
-              <button type="button" class="btn-test-conn" id="test-btn-openai" data-provider="openai">
-                <span><svg class="icon-sym" aria-hidden="true"><use href="#i-bolt"/></svg></span> Test OpenAI Connection
-              </button>
-              <span class="status-test-badge" id="status-openai-test">Not tested</span>
-            </div>
-          </div>
-
-          <!-- TAB 6: Custom Endpoint -->
-          <div class="settings-panel" id="tab-custom">
-            <div class="panel-desc">
-              Connect any <strong>OpenAI-compatible endpoint</strong> (Ollama, vLLM, LMStudio, LocalAI, Azure OpenAI).
-            </div>
-            <div class="form-group">
-              <label for="url-custom">Custom Base URL</label>
-              <input type="text" id="url-custom" placeholder="http://localhost:11434/v1" />
-            </div>
-            <div class="form-row-2">
-              <div class="form-group">
-                <label for="key-custom">Custom API Key</label>
-                <div class="input-password-wrap">
-                  <input type="password" id="key-custom" placeholder="sk-custom..." autocomplete="off" />
-                  <button type="button" class="btn-toggle-mask" data-target="key-custom" title="Show/Hide Key"><svg class='icon-sym' aria-hidden='true'><use href='#i-eye'/></svg></button>
-                </div>
-              </div>
-              <div class="form-group">
-                <label for="model-custom">Custom Model Name</label>
-                <input type="text" id="model-custom" placeholder="llama3.2:latest" />
-              </div>
-            </div>
-            <div class="test-connection-row">
-              <button type="button" class="btn-test-conn" id="test-btn-custom" data-provider="custom">
-                <span><svg class="icon-sym" aria-hidden="true"><use href="#i-bolt"/></svg></span> Test Custom Endpoint
-              </button>
-              <span class="status-test-badge" id="status-custom-test">Not tested</span>
-            </div>
-          </div>
-
-        </div>
-
-        <!-- Security Guarantee Notice -->
-        <div class="settings-security-box">
-          <span class="lock-icon"><svg class="icon-sym" aria-hidden="true"><use href="#i-lock"/></svg></span>
-          <div class="security-text">
-            <strong>Client-Side Storage:</strong> API keys are encrypted at rest with AES-GCM (WebCrypto) in your browser's <code>localStorage</code>. Keys are passed via secure HTTP request headers and never stored insecurely.
-          </div>
-        </div>
-
-      </div>
-
-      <!-- Modal Footer -->
-      <div class="modal-footer">
-        <div class="footer-left-actions">
-          <button type="button" class="btn-text danger" id="clear-keys-btn">Clear All Keys</button>
-          <button type="button" class="btn-secondary" id="reset-settings-btn">Reset Defaults</button>
-        </div>
-        <div class="footer-right-actions">
-          <button type="button" class="btn-primary" id="save-settings-btn">Save &amp; Apply</button>
-        </div>
-      </div>
-
+      <button id="close-settings-btn" type="button" class="btn-icon dialog-close-btn" aria-label="Close settings">
+        <svg width="16" height="16" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
     </div>
-  </div>
 
-  <!-- ============================================================ -->
-  <!-- 4. REQUEST TELEMETRY INSPECTOR MODAL                         -->
-  <!-- ============================================================ -->
-  <div class="modal hidden" id="inspector-modal">
-    <div class="modal-backdrop" id="inspector-backdrop"></div>
-    <div class="modal-content">
-      <div class="modal-header">
-        <div class="modal-title-group">
-          <h3 id="modal-title"><svg class="icon-sym" aria-hidden="true"><use href="#i-search"/></svg> Request Telemetry Inspector</h3>
-          <p class="modal-subtitle">Full routing scoreboard, token breakdown, and cost optimization telemetry.</p>
-        </div>
-        <button class="btn-close" id="close-inspector-btn" aria-label="Close Inspector">✕</button>
+    <div class="dialog-body">
+      <div class="settings-tabs" role="tablist" aria-label="Settings sections">
+        <button type="button" class="settings-tab active" data-tab="gemini" role="tab" aria-selected="true">Gemini</button>
+        <button type="button" class="settings-tab" data-tab="groq" role="tab" aria-selected="false">Groq</button>
+        <button type="button" class="settings-tab" data-tab="openrouter" role="tab" aria-selected="false">OpenRouter</button>
+        <button type="button" class="settings-tab" data-tab="openai" role="tab" aria-selected="false">OpenAI</button>
+        <button type="button" class="settings-tab" data-tab="custom" role="tab" aria-selected="false">Custom URL</button>
+        <button type="button" class="settings-tab" data-tab="tiers" role="tab" aria-selected="false">Tier Pinning &amp; Privacy</button>
       </div>
-      <div class="modal-body" id="modal-body">
-        <div class="loading-spinner">Loading detailed telemetry record...</div>
+
+      <!-- Gemini Tab -->
+      <div id="tab-gemini" class="settings-panel active" role="tabpanel">
+        <div class="form-section">
+          <div class="form-field">
+            <label for="key-gemini">Google Gemini API Key</label>
+            <div class="form-input-row">
+              <input id="key-gemini" type="password" class="form-input" placeholder="AIza..." autocomplete="off" />
+              <button type="button" class="btn-secondary btn-sm btn-toggle-mask" data-target="key-gemini">Show</button>
+              <button id="test-btn-gemini" type="button" class="btn-secondary btn-sm btn-test-conn" data-provider="gemini">Test</button>
+            </div>
+            <span id="status-gemini-test" class="status-test-badge">Not tested yet</span>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="model-gemini-tier1">Tier 1 Model ID</label>
+              <input id="model-gemini-tier1" type="text" class="form-input" />
+            </div>
+            <div class="form-field">
+              <label for="model-gemini-tier3">Tier 3 Model ID</label>
+              <input id="model-gemini-tier3" type="text" class="form-input" />
+            </div>
+            <div class="form-field">
+              <label for="model-gemini-tier6">Tier 6 Frontier Model ID</label>
+              <input id="model-gemini-tier6" type="text" class="form-input" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Groq Tab -->
+      <div id="tab-groq" class="settings-panel" role="tabpanel">
+        <div class="form-section">
+          <div class="form-field">
+            <label for="key-groq">Groq API Key</label>
+            <div class="form-input-row">
+              <input id="key-groq" type="password" class="form-input" placeholder="gsk_..." autocomplete="off" />
+              <button type="button" class="btn-secondary btn-sm btn-toggle-mask" data-target="key-groq">Show</button>
+              <button id="test-btn-groq" type="button" class="btn-secondary btn-sm btn-test-conn" data-provider="groq">Test</button>
+            </div>
+            <span id="status-groq-test" class="status-test-badge">Not tested yet</span>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-field">
+              <label for="model-groq-tier2">Tier 2 Fast Chat Model</label>
+              <input id="model-groq-tier2" type="text" class="form-input" />
+            </div>
+            <div class="form-field">
+              <label for="model-groq-tier4">Tier 4 Code &amp; Tech Model</label>
+              <input id="model-groq-tier4" type="text" class="form-input" />
+            </div>
+            <div class="form-field">
+              <label for="model-groq-tier5">Tier 5 Complex Synthesis Model</label>
+              <input id="model-groq-tier5" type="text" class="form-input" />
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- OpenRouter Tab -->
+      <div id="tab-openrouter" class="settings-panel" role="tabpanel">
+        <div class="form-section">
+          <div class="form-field">
+            <label for="key-openrouter">OpenRouter API Key</label>
+            <div class="form-input-row">
+              <input id="key-openrouter" type="password" class="form-input" placeholder="sk-or-..." autocomplete="off" />
+              <button type="button" class="btn-secondary btn-sm btn-toggle-mask" data-target="key-openrouter">Show</button>
+              <button id="test-btn-openrouter" type="button" class="btn-secondary btn-sm btn-test-conn" data-provider="openrouter">Test</button>
+            </div>
+            <span id="status-openrouter-test" class="status-test-badge">Not tested yet</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- OpenAI Tab -->
+      <div id="tab-openai" class="settings-panel" role="tabpanel">
+        <div class="form-section">
+          <div class="form-field">
+            <label for="key-openai">OpenAI API Key</label>
+            <div class="form-input-row">
+              <input id="key-openai" type="password" class="form-input" placeholder="sk-..." autocomplete="off" />
+              <button type="button" class="btn-secondary btn-sm btn-toggle-mask" data-target="key-openai">Show</button>
+              <button id="test-btn-openai" type="button" class="btn-secondary btn-sm btn-test-conn" data-provider="openai">Test</button>
+            </div>
+            <span id="status-openai-test" class="status-test-badge">Not tested yet</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Custom OpenAI-Compatible Tab -->
+      <div id="tab-custom" class="settings-panel" role="tabpanel">
+        <div class="form-section">
+          <div class="form-field">
+            <label for="url-custom">Custom Endpoint Base URL</label>
+            <input id="url-custom" type="url" class="form-input" placeholder="https://api.example.com/v1" />
+          </div>
+          <div class="form-field">
+            <label for="key-custom">Custom Provider API Key</label>
+            <div class="form-input-row">
+              <input id="key-custom" type="password" class="form-input" placeholder="Optional bearer token" autocomplete="off" />
+              <button type="button" class="btn-secondary btn-sm btn-toggle-mask" data-target="key-custom">Show</button>
+              <button id="test-btn-custom" type="button" class="btn-secondary btn-sm btn-test-conn" data-provider="custom">Test</button>
+            </div>
+            <span id="status-custom-test" class="status-test-badge">Not tested yet</span>
+          </div>
+          <div class="form-field">
+            <label for="model-custom">Custom Model ID</label>
+            <input id="model-custom" type="text" class="form-input" placeholder="e.g. llama-3.3-70b-instruct" />
+          </div>
+        </div>
+      </div>
+
+      <!-- Tiers & Privacy Tab -->
+      <div id="tab-tiers" class="settings-panel" role="tabpanel">
+        <div class="form-section">
+          <div class="form-section-title">Pin Exact Models per Tier (Optional)</div>
+          <p class="form-hint">Leave blank for default dynamic tier assignments.</p>
+          <div class="form-grid-2">
+            <div class="form-field"><label for="override-tier1">Tier 1 Pin</label><input id="override-tier1" type="text" class="form-input" placeholder="Default T1" /></div>
+            <div class="form-field"><label for="override-tier2">Tier 2 Pin</label><input id="override-tier2" type="text" class="form-input" placeholder="Default T2" /></div>
+            <div class="form-field"><label for="override-tier3">Tier 3 Pin</label><input id="override-tier3" type="text" class="form-input" placeholder="Default T3" /></div>
+            <div class="form-field"><label for="override-tier4">Tier 4 Pin</label><input id="override-tier4" type="text" class="form-input" placeholder="Default T4" /></div>
+            <div class="form-field"><label for="override-tier5">Tier 5 Pin</label><input id="override-tier5" type="text" class="form-input" placeholder="Default T5" /></div>
+            <div class="form-field"><label for="override-tier6">Tier 6 Pin</label><input id="override-tier6" type="text" class="form-input" placeholder="Default T6" /></div>
+          </div>
+        </div>
+
+        <div class="form-section">
+          <div class="form-section-title">Key Storage &amp; Fallback Behavior</div>
+          <div class="toggle-row">
+            <div>
+              <label for="pref-key-persistence">API Key Persistence</label>
+              <p class="form-hint">Choose between AES-GCM encrypted browser storage or Memory-Only for this tab.</p>
+            </div>
+            <select id="pref-key-persistence" class="strategy-select-compact">
+              <option value="encrypted">Remember locally (AES-GCM)</option>
+              <option value="memory">Memory-only this tab</option>
+            </select>
+          </div>
+          <div class="toggle-row">
+            <div>
+              <label for="pref-auto-fallback">Automatic Fallback &amp; Escalation Banners</label>
+              <p class="form-hint">Show clear notices whenever the router steps up to a higher tier or switches provider.</p>
+            </div>
+            <input id="pref-auto-fallback" type="checkbox" checked />
+          </div>
+        </div>
+      </div>
+
+      <div id="settings-inline-confirm" class="inline-confirm-bar hidden">
+        <span id="settings-confirm-text">Confirm action</span>
+        <div class="inline-confirm-actions">
+          <button id="settings-confirm-yes" type="button" class="btn-danger-ghost btn-sm">Confirm</button>
+          <button id="settings-confirm-no" type="button" class="btn-ghost btn-sm">Cancel</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- ============================================================ -->
-  <!-- 5. TOAST NOTIFICATIONS CONTAINER                             -->
-  <!-- ============================================================ -->
-  <div class="toast-container" id="toast-container"></div>
+    <div class="dialog-footer">
+      <div class="inline-confirm-actions">
+        <button id="clear-keys-btn" type="button" class="btn-danger-ghost">Clear keys</button>
+        <button id="reset-settings-btn" type="button" class="btn-ghost">Reset defaults</button>
+      </div>
+      <div class="inline-confirm-actions">
+        <button id="save-settings-btn" type="button" class="btn-primary">Save settings</button>
+      </div>
+    </div>
+  </dialog>
 
-  <!-- Vendor Libraries (Markdown, Sanitization, Math) -->
+  <!-- Native Accessible Decision Trace Inspector <dialog> -->
+  <dialog id="inspector-modal" class="app-dialog" aria-labelledby="modal-title">
+    <div id="inspector-backdrop" class="sr-only"></div>
+    <div class="dialog-header">
+      <h2 id="modal-title" class="dialog-title">Routing Decision Trace</h2>
+      <div class="inline-confirm-actions">
+        <button id="btn-copy-inspector-json" type="button" class="btn-secondary btn-sm">Copy JSON</button>
+        <button id="close-inspector-btn" type="button" class="btn-icon dialog-close-btn" aria-label="Close trace inspector">
+          <svg width="16" height="16" aria-hidden="true"><use href="#i-close" /></svg>
+        </button>
+      </div>
+    </div>
+    <div id="modal-body" class="dialog-body"></div>
+  </dialog>
+
+  <!-- Command Palette <dialog> (Cmd/Ctrl+K) -->
+  <dialog id="command-palette-dialog" class="app-dialog command-dialog" aria-label="Command palette">
+    <div class="command-search-row">
+      <svg width="16" height="16" aria-hidden="true"><use href="#i-search" /></svg>
+      <input
+        id="command-palette-input"
+        type="text"
+        class="command-input"
+        role="combobox"
+        aria-expanded="false"
+        aria-controls="command-palette-list"
+        aria-autocomplete="list"
+        placeholder="Jump to view, conversation, strategy, or action..."
+      />
+      <span class="kbd-chip">Esc</span>
+    </div>
+    <div id="command-palette-list" class="command-results" role="listbox"></div>
+  </dialog>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <!-- Local Vendor Libraries (CSP self-hosted compliant) -->
   <script src="/static/vendor/marked.min.js"></script>
   <script src="/static/vendor/purify.min.js"></script>
   <script src="/static/vendor/katex.min.js"></script>
   <script src="/static/vendor/katex-auto-render.min.js"></script>
-
-  <!-- S-Tier Modular Application Architecture (ES Modules) -->
-  <script type="module" src="/static/js/main.js?v=4.2"></script>
-  <!-- Fallback Legacy Bundle (Runs only on legacy non-module browsers) -->
-  <script nomodule src="/static/app.js?v=4.2"></script>
+  <script type="module" src="/static/js/main.js?v=5.0"></script>
 </body>
 </html>
