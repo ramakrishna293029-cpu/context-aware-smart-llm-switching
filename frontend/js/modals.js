@@ -6,7 +6,15 @@
  */
 
 import { SettingsManager } from "./storage.js";
-import { fetchOpenRouterCredits, fetchRequestTrace, fetchRoutePreview, syncOpenRouterCatalog, testProviderConnection } from "./api.js";
+import {
+  autoOptimizeTiers,
+  fetchOpenRouterCredits,
+  fetchRequestTrace,
+  fetchRoutePreview,
+  getTiers,
+  syncOpenRouterCatalog,
+  testProviderConnection,
+} from "./api.js";
 import {
   $,
   $$,
@@ -22,10 +30,11 @@ import {
   showToast,
 } from "./utils.js";
 import { createDialogController } from "./components/dialog.js";
-import { AppStore } from "./store.js";
+import { AppStore, emitAppEvent, setTiers } from "./store.js";
 
 let _settingsDialog = null;
 let _inspectorDialog = null;
+let _autoOptimizeDialog = null;
 let _lastTraceJson = "";
 
 const FEATURE_LABELS_16D = [
@@ -202,6 +211,11 @@ export function setupSettingsModal(onSaved, onHealthCheck) {
     } catch (err) {
       if (el) el.textContent = err.message || "Failed to fetch credits";
     }
+  });
+
+  $("btn-openrouter-to-models")?.addEventListener("click", () => {
+    _settingsDialog?.close();
+    emitAppEvent("view:change", { view: "registry" });
   });
 
   // Mask toggles
@@ -502,17 +516,53 @@ function renderTraceInspectorBody(data, rawQuery) {
     "Sixteen normalized prompt signals (length, code syntax, math/proof cues, reasoning depth, ambiguity) used by the contextual bandit."
   );
 
+  const matchedTier = (AppStore.tiers || []).find((t) => t.tier_id === tierKey || normalizeTierKey(t.tier_id) === tierKey);
+  const autoRole = data.suggested_role || modelObj?.suggested_role || matchedTier?.suggested_role || "General Task Specialist";
+  const paretoStatus = data.pareto_status || modelObj?.pareto_status || matchedTier?.pareto_status || "optimal";
+  const isOptimal = String(paretoStatus).toLowerCase() === "optimal";
+  const capabilities = data.capabilities || modelObj?.capabilities || matchedTier?.capabilities || {};
+  const verifiedSources = Array.isArray(data.verified_sources)
+    ? data.verified_sources
+    : (matchedTier?.verified_sources || []);
+
+  const capDims = [
+    "coding", "deep_reasoning", "math_logic", "fast_routine",
+    "architecture_synthesis", "long_context", "agentic_tool_use", "creative_writing",
+  ];
+  const capLabels = {
+    coding: "Coding", deep_reasoning: "Deep Reasoning", math_logic: "Math & Logic",
+    fast_routine: "Fast Routine", architecture_synthesis: "Architecture",
+    long_context: "Long Context", agentic_tool_use: "Tool Use", creative_writing: "Creative Writing",
+  };
+  const capBarsHtml = capDims.map((dim) => {
+    const val = Math.max(0, Math.min(1, Number(capabilities[dim] ?? 0.5)));
+    return `
+      <div class="capability-bar">
+        <div class="capability-label">
+          <span>${escapeHtml(capLabels[dim] || dim)}</span>
+          <span class="capability-val">${val.toFixed(2)}</span>
+        </div>
+        <div class="meter-track"><div class="meter-bar" data-meter-val="${val.toFixed(2)}"></div></div>
+      </div>`;
+  }).join("");
+
   return `
     <div class="inspector-section">
       <div class="inspector-section-head">
         <span class="inspector-section-title">Selected Route</span>
-        <div>
+        <div class="tier-card-actions">
           <span class="tier-pill" data-tier="${escapeHtml(tierKey)}">${escapeHtml(tierBadge)}</span>
           <span class="badge">${escapeHtml(modelObj?.name || shortModelName(modelId))}</span>
+          <span class="pareto-badge ${isOptimal ? "is-optimal" : "is-dominated"}">${escapeHtml(isOptimal ? "Optimal" : "Dominated")}</span>
         </div>
+      </div>
+      <div class="tier-role-badge">
+        <span>${escapeHtml(autoRole)}</span>
       </div>
       <p class="why-card-reason">${escapeHtml(rawQuery || "(No prompt captured)")}</p>
       <p class="form-hint">${escapeHtml(data.switch_reason || data.routing_reason || "Matched LinUCB expected reward and strategy constraints.")}</p>
+      ${verifiedSources.length ? `<div class="source-chips">${verifiedSources.map((s) => `<span class="source-chip">${escapeHtml(s)}</span>`).join("")}</div>` : ""}
+      <div class="capability-grid">${capBarsHtml}</div>
     </div>
 
     <div class="inspector-section">
@@ -621,4 +671,112 @@ export function setupInspectorModal() {
       showToast("Decision trace JSON copied", "success");
     }
   });
+
+  setupAutoOptimizeModal();
+}
+
+let _autoOptimizeWired = false;
+export function setupAutoOptimizeModal() {
+  const dialog = $("auto-optimize-modal");
+  if (!dialog || _autoOptimizeWired) return;
+  _autoOptimizeWired = true;
+
+  _autoOptimizeDialog = createDialogController(dialog);
+
+  $("close-auto-optimize-btn")?.addEventListener("click", () => _autoOptimizeDialog?.close());
+  $("cancel-auto-optimize-btn")?.addEventListener("click", () => _autoOptimizeDialog?.close());
+
+  $("apply-auto-optimize-btn")?.addEventListener("click", async () => {
+    const btn = $("apply-auto-optimize-btn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Applying...";
+    }
+    try {
+      await autoOptimizeTiers({ apply: true });
+      const refreshed = await getTiers();
+      setTiers(refreshed.tiers || []);
+      _autoOptimizeDialog?.close();
+      showToast("Tier hierarchy optimized and applied", "success");
+    } catch (err) {
+      showToast(err?.message || "Failed to apply optimization", "error");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Apply Optimization";
+      }
+    }
+  });
+}
+
+export async function openAutoOptimizeModal(triggerEl = null) {
+  const dialog = $("auto-optimize-modal");
+  const body = $("auto-optimize-body");
+  const applyBtn = $("apply-auto-optimize-btn");
+  if (!dialog || !body) return;
+
+  if (!_autoOptimizeDialog) {
+    setupAutoOptimizeModal();
+  }
+  _autoOptimizeDialog?.open(triggerEl);
+  body.innerHTML = `<div class="empty-cell">Calculating optimal tier progression...</div>`;
+  if (applyBtn) applyBtn.disabled = true;
+
+  try {
+    const res = await autoOptimizeTiers({ apply: false });
+    const diff = res.diff || [];
+    const suggested = res.suggested || [];
+    const changedCount = diff.filter((d) => d.changed).length;
+
+    const diffRows = diff.map((d) => {
+      const tierBadge = formatTierBadge(d.tier_id || `tier_${d.tier_order}`);
+      const prevM = d.previous_model || "—";
+      const suggM = d.suggested_model || "—";
+      const statusLabel = d.changed ? "Changed" : "Retained";
+      const statusCls = d.changed ? "status-badge warn" : "status-badge ok";
+      return `
+        <tr class="auto-optimize-diff-row${d.changed ? " is-changed" : ""}">
+          <td><span class="tier-pill" data-tier="${escapeHtml(d.tier_id)}">${escapeHtml(tierBadge)}</span></td>
+          <td>${escapeHtml(shortModelName(prevM))}</td>
+          <td><strong>${escapeHtml(shortModelName(suggM))}</strong></td>
+          <td><span class="badge">${escapeHtml(d.suggested_provider || "api")}</span></td>
+          <td><span class="${statusCls}">${escapeHtml(statusLabel)}</span></td>
+        </tr>`;
+    }).join("");
+
+    body.innerHTML = `
+      <div class="auto-optimize-tradeoff-summary">
+        <div class="auto-optimize-tradeoff-item">
+          <span class="auto-optimize-tradeoff-label">Tiers Evaluated</span>
+          <span class="auto-optimize-tradeoff-val">${suggested.length} tiers</span>
+        </div>
+        <div class="auto-optimize-tradeoff-item">
+          <span class="auto-optimize-tradeoff-label">Recommended Shifts</span>
+          <span class="auto-optimize-tradeoff-val">${changedCount} ${changedCount === 1 ? "shift" : "shifts"}</span>
+        </div>
+        <div class="auto-optimize-tradeoff-item">
+          <span class="auto-optimize-tradeoff-label">Pareto Alignment</span>
+          <span class="auto-optimize-tradeoff-val text-ok">Optimal Frontier</span>
+        </div>
+      </div>
+
+      <div class="table-responsive">
+        <table class="data-table auto-optimize-diff-table">
+          <thead>
+            <tr>
+              <th>Tier</th>
+              <th>Current Assignment</th>
+              <th>Recommended Model</th>
+              <th>Provider</th>
+              <th>Status</th>
+            </tr>
+          </thead>
+          <tbody>${diffRows}</tbody>
+        </table>
+      </div>`;
+
+    if (applyBtn) applyBtn.disabled = false;
+  } catch (err) {
+    body.innerHTML = `<div class="error-recovery-card"><div class="error-recovery-title">Optimization unavailable</div><div class="error-recovery-desc">${escapeHtml(err?.message || "Could not compute tier progression.")}</div></div>`;
+  }
 }

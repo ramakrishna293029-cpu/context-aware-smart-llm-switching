@@ -331,6 +331,7 @@
                 <p class="view-subtitle">Live tiers, pricing per million tokens, measured speed, and best-fit workloads.</p>
               </div>
               <div class="view-actions">
+                <button id="auto-optimize-tiers-btn" type="button" class="btn-primary">Auto-Optimize Tiers</button>
                 <button id="refresh-registry-btn" type="button" class="btn-secondary">Refresh catalog</button>
               </div>
             </div>
@@ -360,6 +361,16 @@
                 <span id="reg-max-context" class="metric-value">--</span>
                 <span class="metric-sub">Long-document capacity</span>
               </div>
+            </div>
+
+            <div class="tier-stack-section">
+              <div class="table-header">
+                <div>
+                  <h2 class="table-title">Dynamic Tier Stack</h2>
+                  <div class="table-subtitle">Progressive routing hierarchy, live capability profiles, and accessible model assignment</div>
+                </div>
+              </div>
+              <div id="tier-stack-container" class="tier-stack-container" role="region" aria-label="Routing tier stack"></div>
             </div>
 
             <div class="table-card">
@@ -560,6 +571,15 @@
               <span id="bm-preset-status" class="text-muted">Simulated comparative evaluation</span>
             </div>
 
+            <div id="benchmark-attribution-strip" class="benchmark-attribution-strip">
+              <div class="bm-attribution-meta">
+                <span class="bm-attribution-title">External Benchmarks:</span>
+                <span id="bm-sources-count" class="badge">Checking feeds...</span>
+                <span id="bm-last-sync-time" class="text-muted">Last sync: --</span>
+              </div>
+              <button id="bm-sync-sources-btn" type="button" class="btn-secondary btn-sm">Sync Feeds</button>
+            </div>
+
             <div id="benchmark-summary-cards" class="benchmark-summary-cards">
               <div class="bm-card">
                 <span class="bm-card-label">Evaluation Mode</span>
@@ -688,6 +708,7 @@
             <div class="form-input-row">
               <button id="btn-sync-openrouter" type="button" class="btn-secondary btn-sm">Sync Models</button>
               <button id="btn-check-openrouter-credits" type="button" class="btn-secondary btn-sm">Check Credits</button>
+              <button id="btn-openrouter-to-models" type="button" class="btn-ghost btn-sm">Manage Models</button>
               <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer" class="btn-ghost btn-sm">OpenRouter Keys</a>
             </div>
             <div class="form-input-row">
@@ -793,6 +814,30 @@
       </div>
     </div>
     <div id="modal-body" class="dialog-body"></div>
+  </dialog>
+
+  <!-- Native Accessible Auto-Optimize Tiers <dialog> -->
+  <dialog id="auto-optimize-modal" class="app-dialog" aria-labelledby="auto-optimize-dialog-title">
+    <div id="auto-optimize-backdrop" class="sr-only"></div>
+    <div class="dialog-header">
+      <div>
+        <h2 id="auto-optimize-dialog-title" class="dialog-title">Auto-Optimize Routing Tiers</h2>
+      </div>
+      <button id="close-auto-optimize-btn" type="button" class="btn-icon dialog-close-btn" aria-label="Close auto-optimize">
+        <svg width="16" height="16" aria-hidden="true"><use href="#i-close" /></svg>
+      </button>
+    </div>
+    <div id="auto-optimize-body" class="dialog-body">
+      <div class="empty-cell">Calculating optimal tier progression...</div>
+    </div>
+    <div class="dialog-footer">
+      <div class="inline-confirm-actions">
+        <button id="cancel-auto-optimize-btn" type="button" class="btn-ghost">Cancel</button>
+      </div>
+      <div class="inline-confirm-actions">
+        <button id="apply-auto-optimize-btn" type="button" class="btn-primary" disabled>Apply Optimization</button>
+      </div>
+    </div>
   </dialog>
 
   <!-- Command Palette <dialog> (Cmd/Ctrl+K) -->

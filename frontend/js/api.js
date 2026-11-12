@@ -150,6 +150,21 @@ export function reorderTiers(tierIds = []) {
   });
 }
 
+export function autoOptimizeTiers(payload = {}) {
+  return requestJson("/api/tiers/auto-optimize", {
+    method: "POST",
+    body: JSON.stringify(payload),
+  });
+}
+
+export function fetchOpenRouterModels(params = {}) {
+  const query = new URLSearchParams();
+  if (params.search) query.set("search", params.search);
+  if (params.limit) query.set("limit", String(params.limit));
+  const qs = query.toString();
+  return requestJson(`/api/openrouter/models${qs ? `?${qs}` : ""}`);
+}
+
 export function syncOpenRouterCatalog() {
   return requestJson("/api/openrouter/sync", {
     method: "POST",
@@ -158,6 +173,16 @@ export function syncOpenRouterCatalog() {
 
 export function fetchOpenRouterCredits() {
   return requestJson("/api/openrouter/credits");
+}
+
+export function syncBenchmarks() {
+  return requestJson("/api/benchmarks/sync", {
+    method: "POST",
+  });
+}
+
+export function fetchBenchmarkSources() {
+  return requestJson("/api/benchmarks/sources");
 }
 
 export { apiFetch };

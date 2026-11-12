@@ -116,3 +116,66 @@ def test_main_hydration_and_sticky_conversation_pin():
     assert "getTiers" in main_text, "main.js must call getTiers"
     assert "visibilitychange" in main_text, "main.js must listen to visibilitychange"
     assert "conversation_id:" in main_text, "main.js must send conversation_id in payload"
+
+
+def test_tier_stack_builder_and_aria_model_picker():
+    reg_text = (JS_DIR / "registry.js").read_text(encoding="utf-8")
+    assert "renderTierStack" in reg_text, "registry.js must implement renderTierStack"
+    assert "reorderTiers" in reg_text, "registry.js must support tier reordering"
+    assert "deleteTier" in reg_text, "registry.js must support tier deletion"
+    assert "restoreTier" in reg_text, "registry.js must support 6.5s undo restore"
+    assert "assignTierModel" in reg_text, "registry.js must assign tier model"
+    assert 'role="combobox"' in reg_text, "Model picker must use role='combobox'"
+    assert "aria-autocomplete" in reg_text, "Model picker must declare aria-autocomplete"
+    assert "aria-controls" in reg_text, "Model picker must declare aria-controls"
+    assert "pareto_status" in reg_text, "registry.js must render pareto status badge"
+    for dim in ["coding", "deep_reasoning", "math_logic", "fast_routine", "architecture_synthesis", "long_context", "agentic_tool_use", "creative_writing"]:
+        assert dim in reg_text, f"Missing 8D capability dimension {dim} in registry.js"
+
+    html = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    assert 'id="tier-stack-container"' in html, "index.html must have #tier-stack-container"
+    assert 'id="auto-optimize-tiers-btn"' in html, "index.html must have #auto-optimize-tiers-btn"
+
+    css = (CSS_DIR / "registry.css").read_text(encoding="utf-8")
+    assert ".tier-card" in css
+    assert ".model-picker" in css
+    assert ".capability-bar" in css or ".capability-grid" in css
+
+
+def test_auto_optimize_dialog_and_settings_surfaces():
+    modals_text = (JS_DIR / "modals.js").read_text(encoding="utf-8")
+    assert "openAutoOptimizeModal" in modals_text or "setupAutoOptimizeModal" in modals_text, "modals.js must implement Auto-Optimize dialog"
+    assert "autoOptimizeTiers" in modals_text, "modals.js must call autoOptimizeTiers"
+
+    html = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    assert 'id="auto-optimize-modal"' in html, "index.html must contain #auto-optimize-modal dialog"
+    assert 'role="dialog"' in html or 'class="app-dialog"' in html
+
+    api_text = (JS_DIR / "api.js").read_text(encoding="utf-8")
+    assert "autoOptimizeTiers" in api_text, "api.js must export autoOptimizeTiers"
+    assert "syncBenchmarks" in api_text, "api.js must export syncBenchmarks"
+    assert "fetchBenchmarkSources" in api_text, "api.js must export fetchBenchmarkSources"
+
+
+def test_benchmark_dynamic_baseline_and_attribution():
+    bm_text = (JS_DIR / "benchmark.js").read_text(encoding="utf-8")
+    assert "syncBenchmarks" in bm_text, "benchmark.js must support syncing benchmark sources"
+    assert 'tier_6' not in bm_text or 'strongest' in bm_text or 'models' in bm_text, "benchmark.js must dynamically resolve baseline"
+
+    html = (FRONTEND / "index.html").read_text(encoding="utf-8")
+    assert 'id="bm-sync-sources-btn"' in html or 'id="benchmark-attribution-strip"' in html
+
+
+def test_composer_chat_dashboard_dynamic_tiers():
+    comp_text = (JS_DIR / "composer.js").read_text(encoding="utf-8")
+    assert "activeSessionId" in comp_text, "composer.js must pass activeSessionId as conversation_id"
+    assert "deadlineMs" in comp_text or "deadline_ms" in comp_text, "composer.js must pass deadline_ms"
+    assert ".tier-pill--warn" in comp_text or "tier-pill--warn" in comp_text, "composer.js must use tier-pill--warn"
+
+    chat_text = (JS_DIR / "chat.js").read_text(encoding="utf-8")
+    assert "renderStarterCards" in chat_text or "STARTER_CARDS" in chat_text
+    assert "applyTierHue" in chat_text, "chat.js must apply uniform tier hue"
+
+    dash_text = (JS_DIR / "dashboard.js").read_text(encoding="utf-8")
+    assert "renderBarChart" in dash_text
+

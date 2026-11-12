@@ -6,7 +6,7 @@
 
 import { $, escapeHtml, formatLatency, formatMoney, formatTierBadge, normalizeTierKey, shortModelName, showToast } from "./utils.js";
 import { AppStore, emitAppEvent } from "./store.js";
-import { fetchBenchmarkMatrix, runBenchmark } from "./api.js";
+import { fetchBenchmarkMatrix, runBenchmark, fetchBenchmarkSources, syncBenchmarks } from "./api.js";
 import { CANONICAL_FALLBACK_MODELS } from "./registry.js";
 
 let _currentPreset = "all";
@@ -49,6 +49,20 @@ function lookupModelQuality(modelRef, fallbackTier = null) {
   return byTier ? Number(byTier.quality_score ?? byTier.quality) : null;
 }
 
+export function resolveStrongestBaselineTier() {
+  const tiers = AppStore.tiers || [];
+  if (tiers.length) {
+    const sorted = [...tiers].sort((a, b) => Number(b.tier_order || 0) - Number(a.tier_order || 0));
+    return sorted[0]?.tier_id || `tier_${sorted[0]?.tier_order}` || "tier_6";
+  }
+  const models = AppStore.models || [];
+  if (models.length) {
+    const sorted = [...models].sort((a, b) => Number(b.quality_score ?? b.quality ?? 0) - Number(a.quality_score ?? a.quality ?? 0));
+    return sorted[0]?.tier ? normalizeTierKey(sorted[0].tier) : "tier_6";
+  }
+  return "tier_6";
+}
+
 function estimateQualityRetention(data) {
   if (data?.quality_retention_percent != null) {
     return Number(data.quality_retention_percent);
@@ -56,11 +70,12 @@ function estimateQualityRetention(data) {
   const items = Array.isArray(data?.items) ? data.items : [];
   if (!items.length) return null;
   const ratios = [];
+  const baselineTier = resolveStrongestBaselineTier();
   for (const item of items) {
     const smartModel = item.smart_model || item.selected_model;
     if (item.smart_error || !smartModel || /smart router \(error\)/i.test(String(smartModel))) continue;
     const smartQ = lookupModelQuality(smartModel, item.tier || item.target_tier);
-    const baseQ = lookupModelQuality(item.baseline1_model, "tier_6") ?? 0.97;
+    const baseQ = lookupModelQuality(item.baseline1_model, baselineTier) ?? 0.97;
     if (smartQ != null && baseQ > 0) {
       ratios.push(Math.min(100, (smartQ / baseQ) * 100));
     }
@@ -92,7 +107,8 @@ export function updateBenchmarkSummaryCards(data) {
     $("bm-quality-retention").textContent = qualityRetention !== null ? `${qualityRetention.toFixed(1)}%` : "—";
   }
   if ($("bm-quality-sub")) {
-    $("bm-quality-sub").textContent = qualityRetention !== null ? "Catalog score vs Tier 6" : "Comparative baseline unavailable";
+    const baselineName = formatTierBadge(resolveStrongestBaselineTier());
+    $("bm-quality-sub").textContent = qualityRetention !== null ? `Catalog score vs ${baselineName}` : "Comparative baseline unavailable";
   }
   if ($("bm-overall-savings")) $("bm-overall-savings").textContent = `${savingsPct.toFixed(1)}%`;
   if ($("bm-saved-dollars")) {
@@ -238,10 +254,62 @@ function downloadBlob(filename, content, mime) {
   URL.revokeObjectURL(url);
 }
 
+export async function refreshBenchmarkAttribution() {
+  try {
+    const res = await fetchBenchmarkSources();
+    renderBenchmarkAttribution(res);
+  } catch {
+    renderBenchmarkAttribution(null);
+  }
+}
+
+export function renderBenchmarkAttribution(data) {
+  const countEl = $("bm-sources-count");
+  const timeEl = $("bm-last-sync-time");
+  if (!countEl) return;
+
+  if (!data) {
+    countEl.textContent = "Offline / default priors";
+    return;
+  }
+
+  const sources = data.sources || data.feeds || {};
+  const activeCount = Object.keys(sources).length;
+  const totalBenchmarks = data.total_benchmarks ?? data.benchmark_count ?? data.benchmarks_count ?? 0;
+  countEl.textContent = `${activeCount} feeds active (${totalBenchmarks} verified scores)`;
+
+  if (timeEl) {
+    const lastSync = data.last_sync || data.timestamp || "recent";
+    timeEl.textContent = `Last sync: ${lastSync}`;
+  }
+}
+
 let _wired = false;
 export function setupBenchmarkView() {
   if (_wired || typeof document === "undefined") return;
   _wired = true;
+
+  refreshBenchmarkAttribution();
+
+  $("bm-sync-sources-btn")?.addEventListener("click", async () => {
+    const btn = $("bm-sync-sources-btn");
+    if (btn) {
+      btn.disabled = true;
+      btn.textContent = "Syncing...";
+    }
+    try {
+      await syncBenchmarks();
+      showToast("External benchmark feeds synchronized", "success");
+      await refreshBenchmarkAttribution();
+    } catch (err) {
+      showToast(err?.message || "Benchmark sync cooldown active", "warn");
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = "Sync Feeds";
+      }
+    }
+  });
 
   $("run-benchmark-btn")?.addEventListener("click", (e) => {
     e.preventDefault();

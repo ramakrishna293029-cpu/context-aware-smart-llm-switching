@@ -391,4 +391,45 @@
       grid-template-columns: 88px 1fr 64px;
     }
   }
+
+  /* Auto-Optimize Dialog */
+  dialog.auto-optimize-dialog {
+    width: min(840px, calc(100vw - 24px));
+  }
+
+  .auto-optimize-diff-table {
+    width: 100%;
+    border-collapse: collapse;
+  }
+
+  .auto-optimize-diff-row.is-changed {
+    background: var(--accent-primary-soft);
+  }
+
+  .auto-optimize-tradeoff-summary {
+    display: grid;
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+    gap: 10px;
+    padding: 12px;
+    border-radius: var(--radius-md);
+    background: var(--bg-elevated);
+    border: 1px solid var(--border-subtle);
+  }
+
+  .auto-optimize-tradeoff-item {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+
+  .auto-optimize-tradeoff-label {
+    font-size: 11px;
+    color: var(--text-muted);
+  }
+
+  .auto-optimize-tradeoff-val {
+    font-size: var(--font-size-sm);
+    font-weight: 620;
+    color: var(--text-primary);
+  }
 }

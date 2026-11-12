@@ -7,6 +7,7 @@
 import {
   $,
   _renderMathInElement,
+  applyTierHue,
   buildHelpTipHtml,
   copyToClipboard,
   escapeHtml,
@@ -115,7 +116,14 @@ function buildRecoveryBannerHtml(meta) {
 }
 
 function buildWhyDrawerHtml(meta, isOpen = false) {
-  const reason = meta.switch_reason || "Matched prompt complexity, task type, and active routing strategy.";
+  const matchedTier = (AppStore.tiers || []).find((t) => t.tier_id === meta.tierKey || normalizeTierKey(t.tier_id) === meta.tierKey);
+  const autoRole = meta.suggested_role || matchedTier?.suggested_role || null;
+  const reason = meta.routing_rationale || matchedTier?.routing_rationale || meta.switch_reason || "Matched prompt complexity, task type, and active routing strategy.";
+  const verifiedBenchmarks = meta.verified_benchmarks || matchedTier?.verified_benchmarks || null;
+  const verifiedChips = verifiedBenchmarks && typeof verifiedBenchmarks === "object"
+    ? Object.entries(verifiedBenchmarks).map(([k, v]) => `<span class="badge">${escapeHtml(k)}: ${Number(v).toFixed(1)}</span>`).join("")
+    : "";
+
   const taskType = meta.analyzer?.task_type || meta.task_type || "general";
   const complexity = meta.analyzer?.complexity || meta.complexity || "medium";
   const conf = meta.bandit_score != null ? `UCB ${Number(meta.bandit_score).toFixed(3)}` : null;
@@ -153,8 +161,10 @@ function buildWhyDrawerHtml(meta, isOpen = false) {
           <div class="why-card-header">
             <strong>Why ${escapeHtml(shortModelName(meta.selected_model || "this model"))}?</strong>
             <span class="badge">${escapeHtml(taskType)} · ${escapeHtml(complexity)}</span>
+            ${autoRole ? `<span class="badge">${escapeHtml(autoRole)}</span>` : ""}
           </div>
           <p class="why-card-reason">${escapeHtml(reason)}</p>
+          ${verifiedChips ? `<div class="why-card-chips">${verifiedChips}</div>` : ""}
           <div class="why-stage-timings" aria-label="Routing stage timings">
             <div class="why-stage-chip">
               <span class="why-stage-label">Topic review</span>
@@ -320,6 +330,10 @@ export function buildAssistantCardElement(msg, { msgIndex = -1, prevMeta = null,
     </article>`;
 
   wrap.querySelectorAll(".msg-text-body").forEach((el) => _renderMathInElement(el));
+  wrap.querySelectorAll(".tier-pill").forEach((el) => {
+    const tKey = el.getAttribute("data-tier");
+    if (tKey) applyTierHue(el, tKey);
+  });
   return wrap;
 }
 
@@ -557,10 +571,32 @@ export function refreshWelcomeDemoBanner() {
   else if (nextBanner) hero.prepend(nextBanner);
 }
 
+export function getDynamicStarterCards() {
+  const tiers = AppStore.tiers || [];
+  if (tiers.length) {
+    return tiers.slice(0, 4).map((t, idx) => {
+      const tierId = t.tier_id || `tier_${t.tier_order || idx + 1}`;
+      const badge = formatTierBadge(tierId);
+      const role = t.suggested_role || "General Task Specialist";
+      const model = shortModelName(t.endpoint_model);
+      const fallbackCard = STARTER_CARDS[idx % STARTER_CARDS.length] || STARTER_CARDS[0];
+      return {
+        kicker: `${badge} · ${role}`,
+        title: `Test ${model} directly`,
+        desc: t.routing_rationale || fallbackCard.desc,
+        prompt: fallbackCard.prompt,
+      };
+    });
+  }
+  return STARTER_CARDS;
+}
+
 function renderWelcomeHero(list) {
   const hero = document.createElement("div");
   hero.id = "welcome-hero";
   hero.className = "welcome-hero";
+
+  const starters = getDynamicStarterCards();
 
   hero.innerHTML = `
     ${buildDemoBannerHtml()}
@@ -569,7 +605,7 @@ function renderWelcomeHero(list) {
       <p class="welcome-lead">Write naturally. Watch when conversations shift between fast routine models, coding specialists, and frontier reasoning.</p>
     </div>
     <div class="welcome-starters-grid">
-      ${STARTER_CARDS.map((c) => `
+      ${starters.map((c) => `
         <button type="button" class="welcome-prompt-card" data-prompt="${escapeHtml(c.prompt)}">
           <span class="welcome-prompt-kicker">${escapeHtml(c.kicker)}</span>
           <span class="welcome-prompt-title">${escapeHtml(c.title)}</span>

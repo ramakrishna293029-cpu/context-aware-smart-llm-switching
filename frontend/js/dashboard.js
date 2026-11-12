@@ -65,16 +65,18 @@ export function renderBarChart(containerId, items, { clickableTier = false } = {
   const maxCount = Math.max(1, ...entries.map((d) => Number(d.count ?? d.value ?? 0)));
   const activeFilter = AppStore.focusedAuditTier ? normalizeTierKey(AppStore.focusedAuditTier) : null;
 
-  container.innerHTML = entries.map((d) => {
-    const label = d.name || d.label || d.tier || "tier_1";
+  container.innerHTML = entries.map((d, idx) => {
+    const rawLabel = d.name || d.label || d.tier || "tier_1";
     const count = Number(d.count ?? d.value ?? 0);
     const ratio = Math.max(0.04, Math.min(1, count / maxCount));
-    const tierKey = normalizeTierKey(label);
+    const tierKey = normalizeTierKey(rawLabel);
     const isFiltered = clickableTier && activeFilter === tierKey;
+    const label = clickableTier ? formatTierBadge(tierKey) : rawLabel;
+    const hueClass = clickableTier ? ` tier-hue-${idx % 8}` : "";
     return `
       <button type="button" class="bar-row${isFiltered ? " is-filtered" : ""}" ${clickableTier ? `data-filter-tier="${escapeHtml(tierKey)}"` : ""}>
-        <span class="bar-label" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
-        <div class="meter-track"><div class="meter-bar" data-meter-val="${ratio.toFixed(3)}"></div></div>
+        <span class="bar-label" title="${escapeHtml(rawLabel)}">${escapeHtml(label)}</span>
+        <div class="meter-track"><div class="meter-bar${hueClass}" data-meter-val="${ratio.toFixed(3)}"></div></div>
         <span class="bar-val">${count.toLocaleString()}</span>
       </button>`;
   }).join("");

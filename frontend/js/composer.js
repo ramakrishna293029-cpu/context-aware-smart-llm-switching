@@ -240,6 +240,8 @@ async function runRoutePreview(query) {
       query,
       history,
       strategy: getComposerStrategy(),
+      conversation_id: AppStore.activeSessionId || undefined,
+      deadline_ms: AppStore.deadlineMs || undefined,
       max_budget_usd: AppStore.maxBudgetUsd || undefined,
     }, _previewAbort.signal);
 
@@ -259,7 +261,7 @@ async function runRoutePreview(query) {
     const prevModel = typeof _getLastModelIdCb === "function" ? _getLastModelIdCb() : null;
     const prevTierKey = prevModel ? normalizeTierKey(prevModel) : "";
     const prevTierShort = prevTierKey ? formatTierBadge(prevTierKey) : "";
-    const isShift = Boolean(prevModel && selId && shortModelName(prevModel) !== model);
+    const isShift = Boolean(prevModel && selId && (prevModel !== selId || prevTierKey !== tierKey));
     const estLatVal = data.estimated_latency_ms ?? matchedCatalog?.expected_latency_ms ?? matchedCatalog?.avg_latency_ms;
 
     const estTokObj = typeof data.estimated_tokens === "object" && data.estimated_tokens !== null
@@ -325,7 +327,8 @@ async function runRoutePreview(query) {
     if (isConstraintErr) {
       bar.classList.remove("hidden", "is-shift");
       bar.classList.add("is-warn");
-      badge.dataset.tier = "tier_4";
+      badge.className = "tier-pill tier-pill--warn";
+      delete badge.dataset.tier;
       badge.textContent = "Limit";
       const excludedCount = elig?.ineligible_models && typeof elig.ineligible_models === "object"
         ? Object.keys(elig.ineligible_models).length
