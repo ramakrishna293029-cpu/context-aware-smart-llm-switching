@@ -52,7 +52,8 @@ def client():
 def test_tier_1_to_8_registration_isolated_from_settings():
     """Verify dynamic tier_1..tier_8 in from_credentials() while from_settings() stays 6 starter tiers."""
     # 1. Verify ModelRegistry.from_settings() has canonical 6 tiers + analyzer
-    starter_reg = ModelRegistry.from_settings()
+    custom_cfg = Settings(gemini_api_key="test-gemini-key", groq_api_key="test-groq-key")
+    starter_reg = ModelRegistry.from_settings(custom_cfg)
     starter_tiers = {m.tier for m in starter_reg.all() if m.tier != "analyzer"}
     assert starter_tiers == {"tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6"}
     assert starter_reg.get_by_tier("tier_7") is None
