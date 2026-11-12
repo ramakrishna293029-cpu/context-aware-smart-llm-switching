@@ -77,7 +77,7 @@ def test_tier_1_to_8_registration_isolated_from_settings():
     assert t8["tier_id"] == "tier_8"
 
     # 3. ModelRegistry.from_settings() MUST remain strictly 6 starter tiers (isolated from SQLite)
-    isolated_reg = ModelRegistry.from_settings()
+    isolated_reg = ModelRegistry.from_settings(custom_cfg)
     isolated_tiers = {m.tier for m in isolated_reg.all() if m.tier != "analyzer"}
     assert isolated_tiers == {"tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6"}
     assert isolated_reg.get_by_tier("tier_7") is None
