@@ -500,7 +500,7 @@ def _enrich_models_capabilities(models: List[Dict[str, Any]]) -> List[Dict[str, 
         p = prof_map.get(k)
         if not p:
             for pk, pv in prof_map.items():
-                if pk in k or k in pk:
+                if pk and k and (pk in k or k in pk):
                     p = pv
                     break
         if p:
@@ -1115,7 +1115,7 @@ def _enrich_tiers_capabilities(tiers: List[Dict[str, Any]]) -> List[Dict[str, An
         p = prof_map.get(k)
         if not p:
             for pk, pv in prof_map.items():
-                if pk in k or k in pk:
+                if pk and k and (pk in k or k in pk):
                     p = pv
                     break
         if p:
