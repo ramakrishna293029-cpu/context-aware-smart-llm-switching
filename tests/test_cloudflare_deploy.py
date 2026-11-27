@@ -66,3 +66,25 @@ def test_cloudflare_worker_syntax_valid_if_node_present():
     if node:
         res = subprocess.run([node, "--check", str(worker_js)], capture_output=True, text=True)
         assert res.returncode == 0, res.stderr
+
+
+def test_render_blueprint_is_valid_free_tier_docker_config():
+    import yaml
+
+    render_path = ROOT / "render.yaml"
+    assert render_path.is_file()
+    spec = yaml.safe_load(render_path.read_text(encoding="utf-8"))
+    services = spec.get("services") or []
+    assert len(services) == 1
+    svc = services[0]
+    assert svc["type"] == "web"
+    assert svc["runtime"] == "docker"
+    assert svc["plan"] == "free"
+    assert svc["healthCheckPath"] == "/health"
+    assert svc["dockerfilePath"] == "./Dockerfile"
+    env_map = {item["key"]: item for item in svc.get("envVars", [])}
+    assert env_map["OPENBLAS_NUM_THREADS"]["value"] == "1"
+    for secret_key in ("GEMINI_API_KEY", "GROQ_API_KEY", "OPENROUTER_API_KEY", "OPENAI_API_KEY"):
+        assert env_map[secret_key]["sync"] is False
+        assert "value" not in env_map[secret_key]
+

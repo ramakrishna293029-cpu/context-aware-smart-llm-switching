@@ -1,19 +1,31 @@
 services:
   - type: web
-    name: smart-llm-switcher-api
+    name: smart-llm-switcher
     runtime: docker
     plan: free
+    branch: main
+    autoDeploy: true
     dockerfilePath: ./Dockerfile
     healthCheckPath: /health
     envVars:
       - key: MOCK_MODELS_ENABLED
         value: "false"
+      - key: ENABLE_TELEMETRY
+        value: "true"
+      - key: WEB_CONCURRENCY
+        value: "1"
+      - key: OPENBLAS_NUM_THREADS
+        value: "1"
+      - key: OMP_NUM_THREADS
+        value: "1"
       - key: MAX_UPLOAD_FILE_BYTES
         value: "52428800"
       - key: MAX_PDF_PAGES
         value: "1000"
       - key: MAX_CONTEXT_TOKENS
         value: "1000000"
+      - key: DATABASE_PATH
+        value: "/app/data/metrics.db"
       - key: GEMINI_API_KEY
         sync: false
       - key: GROQ_API_KEY

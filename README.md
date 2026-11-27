@@ -177,9 +177,12 @@ python -m pytest \
 
 Frontend static tests (`tests/test_frontend_static.py`) verify CSS token parity between dark and light themes, brace balance, zero inline `style=` attributes in templates/JS strings, sprite symbol bounds, and price parity between `backend/app/registry.py` and `frontend/js/registry.js` / `frontend/js/topology.js`.
 
-## Deploying on Cloudflare Free Tier
+## Deploying on Render and Cloudflare Free Tier
 
-Cloudflare Workers Free enforces a `10 ms` CPU cap and `128 MB` RAM per invocation, while Cloudflare Containers requires the `$5/month` Paid plan. Because the Python backend relies on `numpy`, `scikit-learn`, and native `pypdfium2` C++ libraries, [wrangler.jsonc](wrangler.jsonc) and [cloudflare/worker.js](cloudflare/worker.js) deploy the frontend on Cloudflare Static Assets (`$0`, unlimited static bandwidth) alongside an Edge API/SSE proxy backed by any free Docker host ([render.yaml](render.yaml)) or Cloudflare Zero Trust Named Tunnel. See [docs/CLOUDFLARE_DEPLOY.md](docs/CLOUDFLARE_DEPLOY.md) for setup commands.
+Cloudflare Workers Free enforces a `10 ms` CPU cap and `128 MB` RAM per invocation, while Cloudflare Containers requires the `$5/month` Paid plan. Because the Python backend relies on `numpy`, `scikit-learn`, and native `pypdfium2` C++ libraries, the full stack deploys cleanly on Render's free Docker tier ([render.yaml](render.yaml)), optionally fronted by Cloudflare Workers + Static Assets ([wrangler.jsonc](wrangler.jsonc), [docs/CLOUDFLARE_DEPLOY.md](docs/CLOUDFLARE_DEPLOY.md)).
+
+- 1-click Render Blueprint import: https://dashboard.render.com/blueprint/new?repo=https://github.com/ramakrishna293029-cpu/context-aware-smart-llm-switching
+- Renders full UI + FastAPI API directly at `https://<your-service>.onrender.com` without paid add-ons.
 
 ## License
 
