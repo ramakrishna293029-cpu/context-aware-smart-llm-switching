@@ -89,11 +89,35 @@ export function updateStrategyBadge(strategy = "balanced") {
   if (badge) badge.textContent = label;
 }
 
+export function estimateClientTokens(text) {
+  if (!text) return 0;
+  const n = text.length;
+  const sample = n <= 4096 ? text : text.slice(0, 3072) + text.slice(-1024);
+  let dense = 0;
+  for (let i = 0; i < sample.length; i++) {
+    const ch = sample[i];
+    if ("{}[]()<>:;.,\"'`=+-*/\\|&^%$#@!~_\n\t".includes(ch)) dense++;
+  }
+  const ratio = dense / sample.length;
+  const cpt = ratio > 0.16 ? 2.7 : ratio > 0.09 ? 3.2 : 4.0;
+  return Math.max(1, Math.round((n / cpt) * 1.15));
+}
+
+export function formatTokenCountShort(tokens) {
+  const t = Number(tokens) || 0;
+  if (t >= 1_000_000) return `${(t / 1_000_000).toFixed(2)}M`;
+  if (t >= 1000) return `${(t / 1000).toFixed(1)}K`;
+  return `${t}`;
+}
+
 export function updateContextCounter(turns = 0) {
   const el = $("context-turn-count");
   if (!el) return;
   const count = Math.max(0, Number(turns) || 0);
-  el.textContent = `${count} ${count === 1 ? "turn" : "turns"}`;
+  const query = ($("query-input")?.value || "").trim();
+  const tok = query ? estimateClientTokens(query) : 0;
+  const tokSuffix = tok >= 500 ? ` · ~${formatTokenCountShort(tok)} tok` : "";
+  el.textContent = `${count} ${count === 1 ? "turn" : "turns"}${tokSuffix}`;
 }
 
 export function setStreamingState(streaming) {
@@ -236,9 +260,19 @@ async function runRoutePreview(query) {
 
   try {
     const history = typeof _getHistoryCb === "function" ? _getHistoryCb() : [];
+    const histTokens = Array.isArray(history)
+      ? history.reduce((acc, m) => acc + estimateClientTokens(m?.content || ""), 0)
+      : 0;
+    const estInTokens = estimateClientTokens(query) + histTokens + 320;
+    const previewQuery = query.length > 16000
+      ? `${query.slice(0, 6144)}\n\n[...]\n\n${query.slice(-6144)}`
+      : query;
+
     const data = await fetchRoutePreview({
-      query,
-      history,
+      query: previewQuery,
+      query_length: query.length,
+      estimated_input_tokens: estInTokens,
+      history: query.length > 16000 ? [] : history,
       strategy: getComposerStrategy(),
       conversation_id: AppStore.activeSessionId || undefined,
       deadline_ms: AppStore.deadlineMs || undefined,
@@ -297,7 +331,8 @@ async function runRoutePreview(query) {
     badge.textContent = tierShort;
 
     bar.classList.remove("hidden", "is-shift", "is-warn");
-    const metricsPart = [costEst, latEst].filter(Boolean).join(" · ");
+    const tokLabel = inTokens >= 500 ? `~${formatTokenCountShort(inTokens)} tok` : "";
+    const metricsPart = [tokLabel, costEst, latEst].filter(Boolean).join(" · ");
     const suffixParts = [metricsPart, excludedNote].filter(Boolean).join(" · ");
     const suffix = suffixParts ? ` · ${suffixParts}` : "";
 
@@ -389,6 +424,7 @@ export function setupComposer({
   if (ta) {
     ta.addEventListener("input", () => {
       autoResizeComposerInput();
+      updateContextCounter(AppStore.sessions?.find((s) => s.id === AppStore.activeSessionId)?.messages?.length ? Math.floor(AppStore.sessions.find((s) => s.id === AppStore.activeSessionId).messages.length / 2) : 0);
       scheduleRoutePreview();
     });
     ta.addEventListener("keydown", (e) => {

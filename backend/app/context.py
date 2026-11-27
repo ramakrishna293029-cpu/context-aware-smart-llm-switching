@@ -145,11 +145,163 @@ def get_tier_persona(
     return DEFAULT_SYSTEM_PERSONA
 
 
-def estimate_tokens(text: str) -> int:
-    """Estimates token count from text using standard character heuristic (~4 chars/token)."""
+def estimate_tokens(text: str, safety_margin: bool = False) -> int:
+    """Content-entropy-aware token estimator in O(1) time.
+
+    Samples head/tail of large payloads to distinguish prose (~4.0 chars/tok)
+    from dense code, JSON, logs, or non-ASCII text (~2.6-3.2 chars/tok).
+    When ``safety_margin=True``, adds a 15% buffer for hard eligibility checks.
+    """
     if not text:
         return 0
-    return max(1, len(text) // 4)
+    n = len(text)
+    sample = text if n <= 4096 else (text[:3072] + text[-1024:])
+    s_len = len(sample)
+
+    dense_chars = 0
+    non_ascii = 0
+    for ch in sample:
+        if ord(ch) > 127:
+            non_ascii += 1
+        elif ch in "{}[]()<>:;.,\"'`=+-*/\\|&^%$#@!~_\n\t":
+            dense_chars += 1
+
+    dense_ratio = dense_chars / s_len
+    non_ascii_ratio = non_ascii / s_len
+
+    if non_ascii_ratio > 0.15:
+        chars_per_tok = 2.2
+    elif dense_ratio > 0.16:
+        chars_per_tok = 2.7
+    elif dense_ratio > 0.09:
+        chars_per_tok = 3.2
+    else:
+        chars_per_tok = 4.0
+
+    est = max(1, int(n / chars_per_tok))
+    if safety_margin:
+        est = max(1, int(est * 1.15))
+    return est
+
+
+def estimate_messages_tokens(messages: List[ChatMessage], safety_margin: bool = False) -> int:
+    """Estimates total tokens for a list of ChatMessages including framing overhead."""
+    if not messages:
+        return 0
+    return sum(estimate_tokens(m.content, safety_margin=safety_margin) + 4 for m in messages)
+
+
+def compress_oversized_prompt(
+    query: str,
+    target_tokens: int,
+    preserve_head_ratio: float = 0.25,
+    preserve_tail_ratio: float = 0.25,
+) -> tuple[str, bool, float]:
+    """Lightweight query-aware extractive compressor using TF-IDF chunk scoring.
+
+    Preserves head and tail anchors (which usually hold the user's instruction)
+    and selects the highest-scoring middle chunks to fit ``target_tokens``.
+    Returns ``(compressed_text, was_compressed, compression_ratio)``.
+    """
+    if not query:
+        return query, False, 1.0
+    orig_tokens = estimate_tokens(query, safety_margin=True)
+    if orig_tokens <= target_tokens or target_tokens < 256:
+        return query, False, 1.0
+
+    # Split into paragraph/line chunks of ~400-1200 chars
+    raw_chunks = [c.strip() for c in query.split("\n\n") if c.strip()]
+    if len(raw_chunks) < 6:
+        raw_chunks = [c.strip() for c in query.splitlines() if c.strip()]
+    if len(raw_chunks) < 6:
+        step = max(400, len(query) // 24)
+        raw_chunks = [query[i : i + step] for i in range(0, len(query), step)]
+
+    if len(raw_chunks) <= 3:
+        # Single huge block: keep head + tail
+        ratio = max(0.05, (target_tokens / orig_tokens) * 0.9)
+        keep_chars = max(512, int(len(query) * ratio))
+        head_c = keep_chars // 2
+        tail_c = keep_chars - head_c
+        compressed = (
+            query[:head_c]
+            + "\n\n[... middle content omitted to fit model bandwidth ...]\n\n"
+            + query[-tail_c:]
+        )
+        return compressed, True, round(len(compressed) / max(1, len(query)), 4)
+
+    head_budget = int(target_tokens * preserve_head_ratio)
+    tail_budget = int(target_tokens * preserve_tail_ratio)
+    mid_budget = max(128, target_tokens - head_budget - tail_budget - 64)
+
+    head_chunks: List[str] = []
+    head_used = 0
+    idx_left = 0
+    while idx_left < len(raw_chunks):
+        c = raw_chunks[idx_left]
+        t = estimate_tokens(c, safety_margin=True)
+        if head_used + t > head_budget and head_chunks:
+            break
+        head_chunks.append(c)
+        head_used += t
+        idx_left += 1
+
+    tail_chunks: List[str] = []
+    tail_used = 0
+    idx_right = len(raw_chunks) - 1
+    while idx_right >= idx_left:
+        c = raw_chunks[idx_right]
+        t = estimate_tokens(c, safety_margin=True)
+        if tail_used + t > tail_budget and tail_chunks:
+            break
+        tail_chunks.append(c)
+        tail_used += t
+        idx_right -= 1
+    tail_chunks.reverse()
+
+    mid_chunks = raw_chunks[idx_left : idx_right + 1]
+    selected_mid: List[str] = []
+    if mid_chunks and mid_budget > 64:
+        try:
+            from sklearn.feature_extraction.text import TfidfVectorizer
+            import numpy as np
+
+            anchor_text = "\n".join(head_chunks[:2] + tail_chunks[-2:])
+            vec = TfidfVectorizer(lowercase=True, stop_words="english", max_features=2048)
+            mat = vec.fit_transform([anchor_text] + mid_chunks)
+            anchor_vec = mat[0]
+            sims = (mat[1:] @ anchor_vec.T).toarray().ravel()
+            ranked_indices = np.argsort(-sims)
+            chosen_indices = []
+            mid_used = 0
+            for ri in ranked_indices:
+                t = estimate_tokens(mid_chunks[int(ri)], safety_margin=True)
+                if mid_used + t <= mid_budget:
+                    chosen_indices.append(int(ri))
+                    mid_used += t
+            chosen_indices.sort()
+            selected_mid = [mid_chunks[i] for i in chosen_indices]
+        except Exception:
+            selected_mid = []
+
+    parts = list(head_chunks)
+    if selected_mid:
+        parts.append("[... compressed middle context: high-relevance excerpts retained ...]")
+        parts.extend(selected_mid)
+    elif mid_chunks:
+        parts.append(f"[... {len(mid_chunks)} middle sections omitted to fit model bandwidth ...]")
+    if tail_chunks:
+        parts.append("[...]")
+        parts.extend(tail_chunks)
+
+    compressed = "\n\n".join(parts)
+    # Guarantee final compressed output respects target_tokens even with safety_margin=True
+    while estimate_tokens(compressed, safety_margin=True) > target_tokens and len(compressed) > 512:
+        over_ratio = target_tokens / max(1, estimate_tokens(compressed, safety_margin=True))
+        keep = max(256, int(len(compressed) * over_ratio * 0.92))
+        half = keep // 2
+        compressed = compressed[:half] + "\n\n[...]\n\n" + compressed[-half:]
+    return compressed, True, round(len(compressed) / max(1, len(query)), 4)
 
 
 # Backward-compatibility alias

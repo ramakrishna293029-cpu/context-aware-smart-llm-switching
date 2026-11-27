@@ -17,6 +17,7 @@ import httpx
 from ..config import settings
 from ..schemas import ChatMessage
 from .base import (
+    ContextLengthExceededError,
     InvalidApiKeyError,
     InvalidResponseError,
     LLMAdapter,
@@ -39,6 +40,7 @@ _STATUS_ERRORS = {
     403: InvalidApiKeyError,
     404: ModelUnavailableError,
     408: ProviderTimeoutError,
+    413: ContextLengthExceededError,
     429: RateLimitError,
     500: ProviderUnavailableError,
     502: ProviderUnavailableError,
@@ -46,34 +48,59 @@ _STATUS_ERRORS = {
     504: ProviderTimeoutError,
 }
 
+_CONTEXT_ERR_PATTERNS = (
+    "context_length_exceeded",
+    "maximum context length",
+    "too many tokens",
+    "token limit",
+    "request too large",
+    "reduce the length",
+    "exceeds the maximum",
+    "max_tokens",
+    "tpm",
+)
+
 THINK_REGEX = re.compile(r"<think>(.*?)</think>", re.DOTALL)
 
 
-def _parse_retry_after(resp: httpx.Response) -> Optional[float]:
-    """Parse numeric seconds or HTTP-date from Retry-After header."""
-    resp_headers = getattr(resp, "headers", None)
-    if not resp_headers or not hasattr(resp_headers, "get"):
-        return None
-    raw = resp_headers.get("retry-after") or resp_headers.get("Retry-After")
-    if not raw:
-        return None
-    raw = raw.strip()
-    try:
-        val = float(raw)
-        return max(0.0, val)
-    except (ValueError, TypeError):
-        pass
+RETRY_IN_REGEX = re.compile(r"try again in ([\d\.]+)\s*(s|sec|seconds|ms)?", re.IGNORECASE)
 
-    try:
-        target_dt = email.utils.parsedate_to_datetime(raw)
-        if target_dt is not None:
-            if target_dt.tzinfo is None:
-                target_dt = target_dt.replace(tzinfo=timezone.utc)
-            now = datetime.now(timezone.utc)
-            diff = (target_dt - now).total_seconds()
-            return max(0.0, diff)
-    except Exception:
-        pass
+
+def _parse_retry_after(resp: httpx.Response, body_text: Optional[str] = None) -> Optional[float]:
+    """Parse numeric seconds or HTTP-date from Retry-After header or response body message."""
+    resp_headers = getattr(resp, "headers", None)
+    if resp_headers and hasattr(resp_headers, "get"):
+        raw = resp_headers.get("retry-after") or resp_headers.get("Retry-After")
+        if raw:
+            raw = raw.strip()
+            try:
+                val = float(raw)
+                return max(0.0, val)
+            except (ValueError, TypeError):
+                pass
+
+            try:
+                target_dt = email.utils.parsedate_to_datetime(raw)
+                if target_dt is not None:
+                    if target_dt.tzinfo is None:
+                        target_dt = target_dt.replace(tzinfo=timezone.utc)
+                    now = datetime.now(timezone.utc)
+                    diff = (target_dt - now).total_seconds()
+                    return max(0.0, diff)
+            except Exception:
+                pass
+
+    if body_text:
+        m = RETRY_IN_REGEX.search(body_text)
+        if m:
+            val_str, unit = m.group(1), (m.group(2) or "s").lower()
+            try:
+                val = float(val_str)
+                if unit == "ms":
+                    val /= 1000.0
+                return max(0.0, val)
+            except (ValueError, TypeError):
+                pass
 
     return None
 
@@ -146,13 +173,29 @@ def _payload(
     json_mode: bool = False,
     max_tokens: Optional[int] = None,
 ) -> dict:
+    req_max_tokens = max_tokens or settings.default_max_output_tokens
+    if model.provider == "groq":
+        # Estimate input tokens from prompt and history (~4 chars per token)
+        est_input = sum((len(m.content or "") // 4) + 4 for m in messages)
+        # Groq free tier models enforce 8,000 TPM and 1,000 OTPM limits.
+        # Clamp max_tokens to prevent TPM/OTPM budget overflow on long context.
+        if est_input > 3500:
+            safe_max = max(256, min(req_max_tokens, 7500 - est_input, 1000))
+            req_max_tokens = safe_max
+        else:
+            req_max_tokens = min(req_max_tokens, 2048)
+
+    is_o_series = any(model.endpoint_model.startswith(p) for p in ("o1", "o3", "o4"))
     body: Dict[str, Any] = {
         "model": model.endpoint_model,
         "messages": [{"role": m.role, "content": m.content} for m in messages],
-        "max_tokens": max_tokens or settings.default_max_output_tokens,
         "stream": stream,
-        "temperature": 0.2 if json_mode else 0.7,
     }
+    if is_o_series:
+        body["max_completion_tokens"] = req_max_tokens
+    else:
+        body["max_tokens"] = req_max_tokens
+        body["temperature"] = 0.2 if json_mode else 0.7
     if json_mode:
         body["response_format"] = {"type": "json_object"}
     if stream:
@@ -179,14 +222,41 @@ def _error_from_response(model: "ModelSpec", resp: httpx.Response) -> LLMAdapter
         else:
             body = resp.text[:250]
     except Exception:
-        body = resp.text[:250]
+        body = resp.text[:250] if hasattr(resp, "text") else ""
 
-    error_cls = _STATUS_ERRORS.get(resp.status_code, ProviderUnavailableError)
+    body = (body or "").strip() or f"status {resp.status_code}"
+    body_lower = body.lower()
+    if resp.status_code == 413 or (
+        resp.status_code in (400, 422)
+        and any(p in body_lower for p in _CONTEXT_ERR_PATTERNS)
+    ) or (
+        resp.status_code == 429
+        and ("tokens per minute" in body_lower or "tpm" in body_lower or "request too large" in body_lower)
+    ):
+        error_cls = ContextLengthExceededError
+    else:
+        error_cls = _STATUS_ERRORS.get(resp.status_code, ProviderUnavailableError)
+    retry_s = _parse_retry_after(resp, body)
     return error_cls(
         f"Provider '{model.provider}' ({model.endpoint_model}): HTTP {resp.status_code} - {body}",
         status_code=resp.status_code,
-        retry_after_s=_parse_retry_after(resp),
+        retry_after_s=retry_s,
     )
+
+
+def _record_rate_limit_headers(model: "ModelSpec", resp_headers: Any) -> None:
+    if not resp_headers or not hasattr(resp_headers, "get"):
+        return
+    rem_tok_raw = resp_headers.get("x-ratelimit-remaining-tokens")
+    if rem_tok_raw is None:
+        return
+    try:
+        rem_tok = int(float(rem_tok_raw))
+        if rem_tok > 0 and rem_tok < model.effective_context_window:
+            from ..eligibility import bandwidth_tracker
+            bandwidth_tracker.record_cap(model.model_id, max(1024, rem_tok), ttl_s=30.0)
+    except (ValueError, TypeError):
+        pass
 
 
 def _extract_reasoning_and_content(raw_text: str) -> tuple[str, Optional[str]]:
@@ -222,7 +292,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
             )
             timeout = httpx.Timeout(
                 timeout=settings.request_timeout_seconds,
-                connect=10.0,
+                connect=5.0,
                 read=settings.request_timeout_seconds,
                 write=10.0,
                 pool=10.0,
@@ -296,6 +366,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
             ) from exc
 
         resp_headers = getattr(resp, "headers", None)
+        _record_rate_limit_headers(model, resp_headers)
         header_gen_id = resp_headers.get("x-generation-id") if resp_headers is not None and hasattr(resp_headers, "get") else None
         generation_id = data.get("id") or header_gen_id
         raw_cost = usage.get("cost")
@@ -357,6 +428,7 @@ class OpenAICompatibleAdapter(LLMAdapter):
                         raise _error_from_response(model, resp)
 
                     resp_headers = getattr(resp, "headers", None)
+                    _record_rate_limit_headers(model, resp_headers)
                     generation_id = resp_headers.get("x-generation-id") if resp_headers is not None and hasattr(resp_headers, "get") else None
 
                     async for line in resp.aiter_lines():

@@ -70,9 +70,15 @@ class TestExtremeInputs:
         assert data["answer_mode"] == "switch"
         assert data["model"]["model_id"]
 
-        # 2. Prompt exceeding schema maximum length (> 20,000 chars) -> Cleanly rejected with HTTP 422
-        oversized_prompt = "Too long " * 3000
-        assert len(oversized_prompt) > 20000
+        # 2. Prompt > 1,000,000 chars (~270K tokens) -> Accepted & routed to large-context models
+        large_over_1m = "Too long " * 120000
+        assert len(large_over_1m) > 1000000
+        resp_over_1m = client.post("/api/chat", json={"query": large_over_1m})
+        assert resp_over_1m.status_code == 200
+
+        # 3. Prompt exceeding schema maximum length (> 10,000,000 chars) -> Cleanly rejected with HTTP 422
+        oversized_prompt = "Too long " * 1_200_000
+        assert len(oversized_prompt) > 10_000_000
         resp_oversized = client.post("/api/chat", json={"query": oversized_prompt})
         assert resp_oversized.status_code == 422
 

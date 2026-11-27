@@ -83,22 +83,25 @@ GREETING_PATTERNS = [
     r"^(?:hi+|hello+|hey+|high)[,\s]+(?:there|ai|bot|assistant|friend)(?:[\s!.,?]*)$",
     r"^who are you(?:[\s!.,?]*)$",
     r"^what can you do(?:[\s!.,?]*)$",
+    r"^what can you help(?: me)? with(?:[\s!.,?]*)$",
     r"^how are you(?:[\s!.,?]*)$",
     r"^help(?:[\s!.,?]*)$",
 ]
 
+GREETING_PREFIX = r"(?:(?:hi+|hello+|hey+|heyy+|howdy|greetings|good\s+morning|good\s+afternoon|good\s+evening|tell me)[,\s!.]+)*"
+
 IDENTITY_PATTERN = re.compile(
-    r"^(?:(?:hi+|hello+|hey+|tell me)[,\s]+)?(?:who are you|whats your name|what is your name|who made you|who created you)(?:[\s?!.]*)$",
+    rf"^{GREETING_PREFIX}(?:who are you|whats your name|what is your name|who made you|who created you)(?:[\s?!.]*)$",
     re.IGNORECASE,
 )
 
 CHECKIN_PATTERN = re.compile(
-    r"^(?:(?:hi+|hello+|hey+|tell me)[,\s]+)?(?:how are you(?:(?:\s+doing)?\s+today)?|how are you doing|how are you feeling|hows it going|how are things|are you feeling\s+(?:good|bad|well|fine))(?:[\s?!.]*)$",
+    rf"^{GREETING_PREFIX}(?:how are you(?:\s+doing)?(?:\s+today)?|how are you doing|how are you feeling|hows it going|how are things|are you feeling\s+(?:good|bad|well|fine))(?:[\s?!.]*)$",
     re.IGNORECASE,
 )
 
 CAPABILITY_PATTERN = re.compile(
-    r"^(?:(?:hi+|hello+|hey+|tell me)[,\s]+)?(?:what can you do|what are your capabilities|help|help me|how can you help(?: me)?)(?:[\s?!.]*)$",
+    rf"^{GREETING_PREFIX}(?:what can you do|what are your capabilities|what are you capable of|help|help me|how can you help(?: me)?|what can you help(?: me)? with|how can you assist(?: me)?)(?:[\s?!.]*)$",
     re.IGNORECASE,
 )
 
@@ -197,16 +200,18 @@ def _check_greeting(text: str) -> Tuple[bool, Optional[str]]:
     if len(words) > 8:
         return False, None
 
+    normalized = re.sub(r"[^\w\s\?]", "", clean).strip()
+
     # Identity inquiries (strictly anchored)
-    if IDENTITY_PATTERN.match(clean):
+    if IDENTITY_PATTERN.match(clean) or IDENTITY_PATTERN.match(normalized):
         return True, "I am your AI assistant. I can answer questions, write and debug code, solve complex reasoning problems, and design architectures. How can I help you today?"
 
     # Check-ins & emotional questions (strictly anchored)
-    if CHECKIN_PATTERN.match(clean):
+    if CHECKIN_PATTERN.match(clean) or CHECKIN_PATTERN.match(normalized):
         return True, "I'm doing well, thank you for asking! I'm ready to help you with whatever you'd like to work on today. What's on your mind?"
 
     # Capabilities & help (strictly anchored)
-    if CAPABILITY_PATTERN.match(clean):
+    if CAPABILITY_PATTERN.match(clean) or CAPABILITY_PATTERN.match(normalized):
         return True, (
             "I can assist you across a wide range of tasks:\n"
             "- 💻 **Coding & Debugging**: Writing, optimizing, and reviewing code in any language\n"
@@ -217,7 +222,6 @@ def _check_greeting(text: str) -> Tuple[bool, Optional[str]]:
         )
 
     # General greetings
-    normalized = re.sub(r"[^\w\s\?]", "", clean).strip()
     for pat in GREETING_PATTERNS:
         if re.match(pat, clean) or re.match(pat, normalized):
             return True, "Hello! How can I help you today?"

@@ -1,0 +1,392 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+
+\usepackage{cite}
+\usepackage{amsmath,amssymb,amsfonts}
+\usepackage{algorithm}
+\usepackage{algorithmic}
+\usepackage{graphicx}
+\usepackage{textcomp}
+\usepackage{xcolor}
+\usepackage{booktabs}
+\usepackage{microtype}
+\usepackage{url}
+
+\setlength{\abovecaptionskip}{2.5pt}
+\setlength{\belowcaptionskip}{2.5pt}
+\setlength{\textfloatsep}{4.5pt plus 1pt minus 1pt}
+\setlength{\floatsep}{4.5pt plus 1pt minus 1pt}
+\setlength{\intextsep}{4.5pt plus 1pt minus 1pt}
+\setlength{\dbltextfloatsep}{5pt plus 1pt minus 1pt}
+\setlength{\dblfloatsep}{5pt plus 1pt minus 1pt}
+
+\renewcommand{\arraystretch}{0.93}
+\begin{document}
+
+\title{Context-Aware Smart LLM Switching for Cost and Performance Optimization}
+
+\author{
+\IEEEauthorblockN{Nevin Tony}
+\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
+\textit{Alliance School of Advanced Computing} \\
+\textit{Alliance University, Bengaluru, India} \\
+nevin.tony@alliance.edu.in}
+\and
+\IEEEauthorblockN{Tekumudi Rama Krishna}
+\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
+\textit{Alliance School of Advanced Computing} \\
+\textit{Alliance University, Bengaluru, India} \\
+rama.krishna@alliance.edu.in}
+\and
+\IEEEauthorblockN{Shaik Muheeb Ahamad Basha}
+\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
+\textit{Alliance School of Advanced Computing} \\
+\textit{Alliance University, Bengaluru, India} \\
+muheeb.basha@alliance.edu.in}
+\and
+\IEEEauthorblockN{Gaali Vamsi Krishna}
+\IEEEauthorblockA{\textit{Dept. of Information Technology} \\
+\textit{Alliance School of Advanced Computing} \\
+\textit{Alliance University, Bengaluru, India} \\
+vamsi.krishna@alliance.edu.in}
+}
+
+\maketitle
+
+\begin{abstract}
+Applications built on large language models (LLMs) often dispatch every request to a single static endpoint, wasting token spend on routine prompts or failing on complex tasks when an under-provisioned model is chosen. This paper presents an implemented contextual routing system across six model tiers hosted on Google Gemini and Groq. The router encodes each prompt and relevant dialogue history locally into a 16-dimensional unit vector using Term Frequency-Inverse Document Frequency (TF-IDF) weighting and Truncated Singular Value Decomposition (SVD) in 0.0330~ms mean latency (0.7299~ms P99), avoiding auxiliary LLM calls. Hard operational constraints, including circuit-breaker state, context limits, per-request caps, and daily budgets, are enforced by an eligibility filter prior to scoring. Eligible tiers are ranked by a Disjoint Linear Upper Confidence Bound (LinUCB) bandit with incremental Sherman--Morrison inverse covariance updates and optional exponential discounting. In a simulation-based evaluation over 10 random seeds on a 100-query benchmark (1,000 requests per policy), LinUCB-Warm reduced token cost by 64.13\% (\$0.016857 vs. \$0.046995 per 100 queries, Wilcoxon $p = 1.95 \times 10^{-3}$) and median latency by 63.93\% (254.6~ms vs. 705.8~ms) relative to Fixed-T6, with a simulated quality score of 0.908. On non-fastpath queries alone (factual, coding, reasoning), LinUCB-Warm saved 63.28\% (\$0.017143 vs. \$0.046690). On a 60-query unseen held-out set, carried-over state saved 72.98\% (\$0.007363 vs. \$0.027254, quality 0.890). Finally, in a live provider validation (100 queries $\times$ 3 seeds) against real Gemini and Groq APIs, LinUCB-Warm achieved a 100.0\% completion rate and 0.933 structural quality, whereas Fixed-T6 (37.0\%) and Static-Rule (53.3\%) suffered frequent HTTP 429/503 failures.
+\end{abstract}
+
+\begin{IEEEkeywords}
+Contextual bandits, LinUCB, large language models, dynamic routing, model selection, cost-aware inference, fault tolerance.
+\end{IEEEkeywords}
+
+\section{Introduction}
+Large language models (LLMs) power conversational assistants, code editors, document pipelines, and automated support tools. Commercial and open-weight endpoints differ widely in token pricing (\$0.075 to \$1.25 per million input tokens), turnaround latency, and rate-limit behavior~\cite{google2026pricing, groq2026pricing}. Routing every request to a single fixed endpoint forces an unnecessary trade-off: simple greetings and arithmetic pay frontier prices and wait in shared queues, whereas complex coding or reasoning prompts degrade on compact models. Single-endpoint routing also creates a single point of failure during upstream HTTP 429 throttling or HTTP 503 outages~\cite{dean2013tail, nygard2018release}.
+
+Prior work has explored sequential cascades and learned classifiers to reduce inference cost~\cite{chen2023frugalgpt, ding2024hybrid, ong2025routellm, lu2024routing, shnitzer2023large}. However, invoking an auxiliary LLM to classify or judge every prompt adds an external network round-trip (typically on the order of 150--300~ms depending on provider load~\cite{zheng2023judging}) and consumes extra tokens per request. Offline supervised routers also cannot adapt when provider latency shifts or endpoints fail, and static rule-based routers require ground-truth task category labels that are unavailable at inference time in open-ended deployments.
+
+We present an implemented contextual bandit router that selects among six model tiers on Google Gemini and Groq without an auxiliary LLM call. Rather than proposing new bandit theory, our contribution is a complete, production-oriented system design that operates on raw prompt text without category labels, adapts online to non-stationary provider behavior, and maintains availability via circuit-breaker failover:
+\begin{enumerate}
+    \item \textit{Local Context Pipeline:} A sub-millisecond feature pipeline combining TF-IDF, Truncated SVD, and regex-gated dialogue history (measured 0.0330~ms mean, 0.7299~ms P99 over 10,000 prompts).
+    \item \textit{Decoupled Hard-Constraint Eligibility:} Pre-scoring feasibility filtering over circuit breakers, context windows, per-request cost caps, and daily budgets so exploration never violates operational invariants.
+    \item \textit{Online Learning with Clean Failure Attribution:} Disjoint LinUCB~\cite{li2010contextual} using $O(d^2)$ Sherman--Morrison updates~\cite{sherman1950adjustment} (periodic exact re-inversion every 500 updates), $O(d^3)$ exact re-inversion under exponential discounting ($\gamma < 1.0$), and ordered fallback that updates only attempted arms.
+    \item \textit{Simulation and Live Provider Validation:} Evaluation across 10 seeds on a 100-query primary benchmark, a 60-query held-out suite, 60 fault-injection trials, a drift scenario, and a 3-seed live API benchmark (1,200 total requests) against real Gemini and Groq endpoints.
+\end{enumerate}
+
+\section{Related Work}
+
+\subsection{Cascades and Supervised LLM Routers}
+FrugalGPT~\cite{chen2023frugalgpt} introduced prompt adaptation, model approximation, and sequential cascading from small to large models, though hard queries incur additive latency across failed tiers. Hybrid LLM~\cite{ding2024hybrid}, RouteLLM~\cite{ong2025routellm}, ZOOTER~\cite{lu2024routing}, and Shnitzer et al.~\cite{shnitzer2023large} train offline classifiers or reward-distilled routers on preference or benchmark datasets. RouterBench~\cite{hu2024routerbench} standardizes logged-output evaluation across such routers. Because these methods rely on static offline training and often target binary model pairs, they do not adapt online to live rate limits, pricing updates, or latency drift. Meanwhile, serving-layer systems such as vLLM~\cite{kwon2023vllm} and Sarathi-Serve~\cite{agrawal2024taming} optimize GPU memory and prefill-decode batching inside a single model engine, which is orthogonal to cross-provider routing.
+
+\subsection{Bandit-Based Model Selection}
+Contextual bandits learn directly from observed outcomes~\cite{li2010contextual, abbasi2011improved}. MetaLLM~\cite{nguyen2024metallm} applies multi-armed bandits to LLM selection for classification benchmarks. Dai et al.~\cite{dai2024costeffective} formulate online selection as a combinatorial bandit over model sets. MixLLM~\cite{wang2025mixllm} predicts per-model quality and cost with lightweight online predictors plus a latency penalty. PILOT~\cite{panda2025adaptive} pairs LinUCB with preference priors and budget policies, while Poon et al.~\cite{poon2026online} study bandits under evolving multi-step contexts. For non-stationary environments, Russac et al.~\cite{russac2019weighted} introduced discounted linear bandits (D-LinUCB) to downweight stale observations.
+
+\subsection{System-Design Positioning}
+Our work applies standard Disjoint LinUCB~\cite{li2010contextual} and discounted ridge regression~\cite{russac2019weighted} within a resilient serving architecture~\cite{dean2013tail, nygard2018release}. Unlike MixLLM~\cite{wang2025mixllm}, our router includes regex-gated dialogue history and UCB exploration bonuses with warm-start priors. Unlike PILOT~\cite{panda2025adaptive}, we isolate provider health, context windows, and spend caps in a strict pre-scoring eligibility mask, persist covariance matrices in SQLite across restarts, and separate skipped circuit-broken arms from attempted failures.
+
+\section{Problem Formulation}
+
+\subsection{Setting}
+Let $\mathcal{M} = \{1, 2, \dots, K\}$ be the catalog of $K = 6$ model tiers. At step $t$, the router receives query $q_t$, dialogue history $h_t$, and a routing strategy. A local pipeline maps $(q_t, h_t)$ to a unit vector $x_t \in \mathbb{R}^d$ ($d = 16$, $\|x_t\|_2 = 1.0$). An eligibility filter returns feasible subset $\mathcal{E}_t \subseteq \mathcal{M}$, and the router selects $a_t \in \mathcal{E}_t$. After execution, the system observes token cost $c_t$, latency $l_t$, binary success $S_t \in \{0, 1\}$, and deterministic structural quality $Q_t \in [0, 1]$, forming scalar reward $r_t$. Table~\ref{tab:model_registry} lists the six tiers and their verified official specifications~\cite{google2026pricing, groq2026pricing}.
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{4pt}
+\caption{SIX-TIER MODEL REGISTRY SPECIFICATION AND OFFICIAL PROVIDER PRICING~\cite{google2026pricing, groq2026pricing}\\
+\textnormal{\textit{(Typical latency values reflect catalog baseline estimates used to parameterize simulation log-normal sampling; $\sigma = 0.15$)}}}
+\label{tab:model_registry}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}clllcccc@{}}
+\toprule
+\textbf{Tier} & \textbf{Model Identifier} & \textbf{Provider} & \textbf{Input (\$/1M)} & \textbf{Output (\$/1M)} & \textbf{Context Window} & \textbf{Typical Latency} & \textbf{Operational Role} \\ \midrule
+Tier 1 & \texttt{gemini-3.5-flash-lite} & Google & \$0.075 & \$0.300 & 1,048,576 & $\sim$250 ms & Lightweight / Fast Triage \\
+Tier 2 & \texttt{openai/gpt-oss-20b} & Groq & \$0.075 & \$0.300 & 131,072 & $\sim$200 ms & Fast General Purpose \\
+Tier 3 & \texttt{gemini-3.6-flash} & Google & \$0.150 & \$0.600 & 1,048,576 & $\sim$400 ms & Balanced Workhorse \\
+Tier 4 & \texttt{qwen/qwen3.8-27b} & Groq & \$0.800 & \$4.000 & 131,072 & $\sim$350 ms & Coding Specialist \\
+Tier 5 & \texttt{openai/gpt-oss-120b} & Groq & \$0.150 & \$0.600 & 131,072 & $\sim$480 ms & Advanced Reasoning \\
+Tier 6 & \texttt{gemini-2.5-pro} / \texttt{3.8-flash}$^*$ & Google & \$1.250 & \$10.000$^*$ & 1,048,576$^*$ & $\sim$800 ms & Frontier High-Capability \\ \bottomrule
+\end{tabular*}
+\vspace{0.3ex}
+\begin{flushleft}
+\scriptsize
+$^*$Official Google AI Studio pricing for \texttt{gemini-2.5-pro} ($\le$200K prompts) is \$1.25/\$10.00 per 1M tokens with a 1,048,576 context window~\cite{google2026pricing}. The simulation testbed used the prior catalog configuration (\$1.25/\$5.00, 2,097,152 context), while live validation targeted \texttt{gemini-3.8-flash} as configured in \texttt{config.py}.
+\end{flushleft}
+\end{table*}
+
+\subsection{Objective}
+Under the linear stochastic bandit model~\cite{li2010contextual, abbasi2011improved}, expected reward is $\mathbb{E}[r_t \mid x_t, a] = x_t^T \theta_a^*$, where $\theta_a^* \in \mathbb{R}^d$ is an unknown arm parameter vector:
+\begin{equation}
+\mathbb{E}[r_t \mid x_t, a] = x_t^T \theta_a^*
+\label{eq:linear_model}
+\end{equation}
+Over horizon $T$, the router minimizes cumulative pseudo-regret $R(T)$ against an empirical reward oracle over the eligible set $\mathcal{E}_t$:
+\begin{equation}
+R(T) = \sum_{t=1}^T \left( \max_{a \in \mathcal{E}_t} r_t(a) - r_t(a_t) \right)
+\label{eq:regret}
+\end{equation}
+
+\section{Methodology}
+
+\subsection{Context Feature Engineering}
+Prompt features are extracted locally using scikit-learn~\cite{pedregosa2011scikit}. A 50-passage seed corpus spanning software engineering, algebraic logic, system design, and general conversation is fitted once with sublinear TF-IDF scaling (unigrams and bigrams). Truncated SVD projects the sparse vector to $k = 16$ dimensions and normalizes it to unit length:
+\begin{equation}
+x_t = \frac{\phi(s_t) V_k}{\|\phi(s_t) V_k\|_2}
+\label{eq:svd_projection}
+\end{equation}
+where $\phi(s_t)$ is the TF-IDF transform of text $s_t$ and $V_k \in \mathbb{R}^{m \times 16}$ holds the top 16 right singular vectors. History $h_t$ is appended to $q_t$ only when word-boundary rules detect anaphora or continuation markers (\texttt{it}, \texttt{this function}, \texttt{previous result}). Out-of-vocabulary queries default to a normalized uniform vector. Over 10,000 benchmarked prompts, feature extraction took 0.0330~ms mean (0.0032~ms P50, 0.0206~ms P95, 0.7299~ms P99).
+
+\subsection{Hard Operational Eligibility Filtering}
+Before scoring, an arm $a \in \mathcal{M}$ enters $\mathcal{E}_t$ if and only if all four constraints hold:
+\begin{equation}
+\mathcal{E}_t = \{ a \in \mathcal{M} \mid \kappa_a^{\text{CB}}(t) \cdot \kappa_a^{\text{CTX}}(t) \cdot \kappa_a^{\text{CAP}}(t) \cdot \kappa_a^{\text{BUD}}(t) = 1 \}
+\label{eq:eligibility}
+\end{equation}
+Here $\kappa_a^{\text{CB}}(t) = 0$ if tier $a$'s circuit breaker is \texttt{OPEN}; $\kappa_a^{\text{CTX}}(t) = 0$ if estimated tokens exceed the context window; $\kappa_a^{\text{CAP}}(t) = 0$ if estimated cost exceeds the per-request cap (\$0.50); and $\kappa_a^{\text{BUD}}(t) = 0$ if the daily budget (\$50.00) is reached. If $\mathcal{E}_t = \emptyset$, the router returns HTTP 429 or HTTP 503 immediately.
+
+\subsection{Disjoint LinUCB Action Selection}
+Each arm $a \in \mathcal{M}$ maintains $A_a \in \mathbb{R}^{d \times d}$ (initialized to $I_d$) and $b_a \in \mathbb{R}^d$ (initialized to $\mathbf{0}$). Ridge parameter estimates and UCB scores are:
+\begin{equation}
+\hat{\theta}_a = A_a^{-1} b_a, \quad s_{a,t} = x_t^T \hat{\theta}_a + \alpha \sqrt{x_t^T A_a^{-1} x_t}
+\label{eq:ucb_score}
+\end{equation}
+with $\alpha = 1.0$. The router selects $a_t = \arg\max_{a \in \mathcal{E}_t} s_{a,t}$, breaking exact ties via a deterministic suitability score from tier capability and configured cost. Warm-start arms are seeded with eight synthetic feature-reward pairs across canonical domains.
+
+\subsection{Quality Verification and Closed-Loop Reward Engine}
+Structural quality $Q_t \in [0, 1]$ is computed deterministically from 1.0 minus explicit penalties: $-0.30$ for unbalanced Markdown code fences, $-0.30$ when a code prompt returns fewer than 15 words or no code block, $-0.40$ for refusal phrases, $-0.35$ when a fenced Python block fails \texttt{ast.parse}, and $-0.50$ when two-operand arithmetic omits the exact numeric result. Scalar reward $r_t$ is:
+\begin{equation}
+r_t = \begin{cases}
+w_q Q_t - w_c C_t - w_l L_t + w_r, & S_t = 1 \\
+\min\!\big(-0.50, -w_c C_t - w_l L_t\big), & S_t = 0
+\end{cases}
+\label{eq:reward}
+\end{equation}
+where $C_t = \min(1.0, c_t / c_{\text{ref}})$ and $L_t = \min(1.0, l_t / l_{\text{ref}})$. Table~\ref{tab:hyperparams} lists all hyperparameters from \texttt{config.py}, \texttt{circuit.py}, and \texttt{linucb.py}.
+
+\begin{table}[h]
+\centering
+\caption{SYSTEM REWARD WEIGHTS AND HYPERPARAMETERS}
+\label{tab:hyperparams}
+\begin{tabular}{@{}llc@{}}
+\toprule
+\textbf{Parameter} & \textbf{Description} & \textbf{Value} \\ \midrule
+$w_q, w_c, w_l, w_r$ & Reward weights (quality, cost, latency, success) & 0.40, 0.30, 0.20, 0.10 \\
+$c_{\text{ref}}, l_{\text{ref}}$ & Normalization thresholds (P95) & \$0.0010, 1,000 ms \\
+$\alpha, d$ & LinUCB exploration weight and dimension & 1.00, 16 \\
+$\gamma$ & Exponential drift discount factors & \{1.00, 0.98, 0.95\} \\
+Warm-start priors & Synthetic domain-tier seed pairs & 8 pairs \\
+Re-inversion interval & Exact LU inverse refresh cadence & 500 updates \\
+Cost / budget caps & Per-request cap and daily spend limit & \$0.50 / \$50.00 \\
+Circuit breaker & Consecutive failure threshold and cooldown & 2 failures / 30 s \\
+Completion cache & SHA-1 LRU capacity and TTL & 64 entries / 300 s \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Covariance Updates and Sliding-Window Discounting}
+Only attempted arms are updated:
+\begin{equation}
+A_a \leftarrow A_a + x_t x_t^T, \quad b_a \leftarrow b_a + r_t x_t
+\label{eq:rank1_update}
+\end{equation}
+When $\gamma = 1.0$, $V_a = A_a^{-1}$ is updated incrementally via the Sherman--Morrison identity~\cite{sherman1950adjustment}:
+\begin{equation}
+V_{t+1} = V_t - \frac{V_t x_t x_t^T V_t}{1.0 + x_t^T V_t x_t}
+\label{eq:sherman_morrison}
+\end{equation}
+at $\mathcal{O}(d^2)$ cost (measured 0.0440~ms mean, 0.1030~ms P99 over 5,000 updates), with exact re-inversion every 500 updates. When discounting is active ($\gamma < 1.0$), \texttt{linucb.py} applies:
+\begin{equation}
+A_{a,t} = \gamma A_{a,t-1} + (1 - \gamma) \lambda I_d + x_t x_t^T, \quad b_{a,t} = \gamma b_{a,t-1} + r_t x_t
+\label{eq:discounted_update}
+\end{equation}
+Because multiplying $A_{a,t-1}$ by $\gamma$ and adding $(1-\gamma)\lambda I_d$ is not a rank-1 perturbation, the implementation performs an explicit $\mathcal{O}(d^3)$ matrix inversion (\texttt{np.linalg.inv}) prior to the rank-1 step. At $d = 16$, this measured 0.0863~ms mean (0.1970~ms P99). Algorithm~\ref{alg:routing} summarizes the request loop.
+
+\begin{algorithm}[t]
+\caption{Context-Aware LinUCB Request Routing}
+\label{alg:routing}
+\begin{algorithmic}[1]
+\REQUIRE Query $q_t$, history $h_t$, strategy, arm states $\{A_a, b_a, V_a\}$
+\ENSURE Response text and updated arm states
+\STATE Check SHA-1 completion cache; return stored response on hit.
+\STATE If $q_t$ matches trivial greeting or arithmetic, answer via local fastpath and stop.
+\STATE Compute unit vector $x_t \in \mathbb{R}^{16}$ via TF-IDF and SVD (3).
+\STATE Build $\mathcal{E}_t$ via hard constraints (4); return HTTP 429/503 if $\mathcal{E}_t = \emptyset$.
+\STATE Score each $a \in \mathcal{E}_t$ via (5) and sort descending.
+\FOR{each candidate $a$ in ranked order}
+    \STATE Skip $a$ if its circuit breaker is \texttt{OPEN}.
+    \STATE Invoke provider endpoint for $a$; record $(c_t, l_t, S_t)$.
+    \STATE Compute $Q_t$ and $r_t$ via (6); update $A_a, b_a, V_a$ via (7)--(9).
+    \IF{$S_t = 1$}
+        \STATE Persist to SQLite; cache if no fallback; \textbf{return} response.
+    \ENDIF
+\ENDFOR
+\end{algorithmic}
+\end{algorithm}
+
+\section{System Architecture and Implementation}
+The router is implemented in Python 3.13 and FastAPI using pooled HTTP clients with persistent TCP keep-alive. Bandit state ($A_a, b_a, V_a$) is serialized to SQLite as 64-bit little-endian float BLOBs for restart recovery. Three runtime mechanisms support the bandit: a 64-entry SHA-1 LRU completion cache (300~s TTL), a rule-based local fastpath (0.05~ms, zero token cost for greetings and two-operand arithmetic), and a per-endpoint circuit breaker (opens after 2 consecutive failures for 30~s). The codebase passes 305 automated tests (3 skipped, 0 failed) against a mock provider harness. Fig.~\ref{fig:architecture} illustrates the pipeline.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=0.96\columnwidth]{figures/fig1_architecture.png}
+\caption{Architecture of the context-aware LLM routing framework, showing local feature extraction, hard eligibility filtering, LinUCB scoring, and closed-loop feedback.}
+\label{fig:architecture}
+\end{figure}
+
+\begin{table*}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3.5pt}
+\caption{SIMULATION-BASED MULTI-BASELINE COMPARISON AND FASTPATH ABLATION OVER 10 RANDOM SEEDS (100 QUERIES PER RUN)\\
+\textnormal{\textit{(Values reported as Mean $\pm$ Standard Deviation across seeds 42--51; simulated quality derived from capability matrix)}}}
+\label{tab:benchmark_results}
+\begin{tabular*}{\textwidth}{@{\extracolsep{\fill}}lcccccc@{}}
+\toprule
+\textbf{Policy} & \textbf{Cost (\$/100q)} & \textbf{Savings vs T6} & \textbf{P50 Latency (ms)} & \textbf{P95 Latency (ms)} & \textbf{Syntax Validity} & \textbf{Simulated Quality} \\ \midrule
+Fixed-T6 (High-Capability) & \$0.046995 $\pm$ 0.000000 & 0.00\% & 705.8 $\pm$ 0.0 & 979.5 & 1.000 $\pm$ 0.000 & 0.986 $\pm$ 0.001 \\
+Fixed-T1 (Lightweight) & \$0.002820 $\pm$ 0.000000 & 94.00\% & 220.6 $\pm$ 0.0 & 306.1 & 0.770 $\pm$ 0.001 & 0.725 $\pm$ 0.001 \\
+MixLLM-Style~\cite{wang2025mixllm} & \$0.002820 $\pm$ 0.000000 & 94.00\% & 176.4 $\pm$ 4.8 & 244.9 & 0.806 $\pm$ 0.001 & 0.769 $\pm$ 0.001 \\
+Empirical-Oracle & \$0.005102 $\pm$ 0.000000 & 89.14\% & 214.6 $\pm$ 0.0 & 521.2 & 0.989 $\pm$ 0.004 & 0.892 $\pm$ 0.009 \\
+$\epsilon$-Greedy ($\epsilon = 0.10$) & \$0.006129 $\pm$ 0.002293 & 86.96\% & 291.0 $\pm$ 36.2 & 486.2 & 0.899 $\pm$ 0.088 & 0.845 $\pm$ 0.085 \\
+LinUCB-Cold & \$0.009978 $\pm$ 0.000510 & 78.77\% & 235.2 $\pm$ 8.9 & 567.4 & 0.930 $\pm$ 0.009 & 0.877 $\pm$ 0.007 \\
+Thompson Sampling & \$0.014049 $\pm$ 0.001457 & 70.11\% & 228.7 $\pm$ 8.3 & 692.1 & 0.918 $\pm$ 0.007 & 0.873 $\pm$ 0.005 \\
+Random Selection & \$0.015426 $\pm$ 0.001468 & 67.17\% & 237.5 $\pm$ 7.5 & 788.8 & 0.922 $\pm$ 0.019 & 0.877 $\pm$ 0.013 \\
+\textbf{LinUCB-Warm (Proposed)} & \textbf{\$0.016857 $\pm$ 0.000645} & \textbf{64.13\%} & \textbf{254.6 $\pm$ 7.0} & \textbf{748.3} & \textbf{0.963 $\pm$ 0.005} & \textbf{0.908 $\pm$ 0.005} \\
+Static Heuristic Router & \$0.017208 $\pm$ 0.000000 & 63.38\% & 335.1 $\pm$ 5.9 & 533.4 & 1.000 $\pm$ 0.000 & 0.978 $\pm$ 0.001 \\
+FrugalGPT Cascade~\cite{chen2023frugalgpt} & \$0.017298 $\pm$ 0.001546 & 63.19\% & 259.8 $\pm$ 4.3 & 1437.9 & 1.000 $\pm$ 0.000 & 0.875 $\pm$ 0.004 \\
+Capability-Oracle & \$0.026720 $\pm$ 0.000000 & 43.14\% & 335.8 $\pm$ 6.0 & 789.9 & 1.000 $\pm$ 0.000 & 0.980 $\pm$ 0.001 \\ \midrule
+\multicolumn{7}{@{}l}{\textit{Ablation: Fastpath and Exact Completion Cache Disabled (Fastpath-OFF; savings shown vs. Fixed-T6 Fastpath-ON)}} \\
+Fixed-T6 (Fastpath-OFF) & \$0.050468 $\pm$ 0.000000 & -7.39\% & 796.3 $\pm$ 5.3 & 1024.1 & 1.000 $\pm$ 0.000 & 0.983 $\pm$ 0.001 \\
+Static-Rule (Fastpath-OFF) & \$0.017417 $\pm$ 0.000000 & 62.94\% & 337.3 $\pm$ 3.5 & 529.8 & 1.000 $\pm$ 0.000 & 0.973 $\pm$ 0.001 \\
+LinUCB-Cold (Fastpath-OFF) & \$0.012035 $\pm$ 0.000778 & 74.39\% & 359.5 $\pm$ 7.7 & 743.0 & 0.934 $\pm$ 0.008 & 0.876 $\pm$ 0.004 \\
+\textbf{LinUCB-Warm (Fastpath-OFF)} & \textbf{\$0.018414 $\pm$ 0.000513} & \textbf{60.82\%} & \textbf{357.8 $\pm$ 6.0} & \textbf{813.3} & \textbf{0.967 $\pm$ 0.007} & \textbf{0.911 $\pm$ 0.005} \\ \bottomrule
+\end{tabular*}
+\end{table*}
+
+\begin{figure*}[t]
+\centering
+\includegraphics[width=0.48\textwidth]{figures/fig1_cumulative_regret.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/fig2_pareto_frontier.png}\\[0.8ex]
+\includegraphics[width=0.48\textwidth]{figures/fig3_category_distribution.png}\hfill
+\includegraphics[width=0.48\textwidth]{figures/fig4_drift_adaptation.png}
+\caption{Simulation-based evaluation across four dimensions: (a) Cumulative pseudo-regret vs. Empirical Reward Oracle over 100 queries across 10 seeds; (b) Cost-quality Pareto frontier across $w_c \in [0.10, 0.50]$; (c) Tier dispatch share across 1,000 queries by category; and (d) Cumulative reward under simulated provider drift at step $t = 50$.}
+\label{fig:results_panel}
+\end{figure*}
+
+\section{Experimental Evaluation}
+
+\subsection{Simulation Setup and Datasets}
+To run controlled multi-seed comparisons and ablations before live API testing, we built a simulation-based evaluation testbed. Token lengths come from benchmark prompt distributions, costs are computed deterministically from Table~\ref{tab:model_registry} (using the configured \$1.25/\$5.00 Tier-6 rate), turnaround latencies are sampled from log-normal distributions around catalog values ($\sigma = 0.15$), and simulated quality scores come from a category-calibrated capability matrix with Gaussian noise $\mathcal{N}(0, 0.02^2)$ (the same capability matrix drives syntactic validity thresholds). We constructed two disjoint datasets: a 100-query Primary Benchmark (20 queries each across Greeting, Math, Factual, Coding, and Reasoning; Jaccard similarity $<0.34$ vs. the 50-passage seed corpus) and a 60-query Held-Out Set (12 per category) authored after freezing all feature projections and priors. Each policy ran across 10 seeds (42--51).
+
+\subsection{Simulation Benchmark Performance}
+Table~\ref{tab:benchmark_results} summarizes the 10-seed simulation results. LinUCB-Warm reduced token cost by 64.13\% (\$0.016857 vs. \$0.046995) and P50 latency by 63.93\% (254.6~ms vs. 705.8~ms) relative to Fixed-T6 (Wilcoxon $W = 0.0, p = 1.95 \times 10^{-3}$), with a simulated quality score of 0.908. The simplified MixLLM-Style baseline~\cite{wang2025mixllm} (greedy ridge quality/cost prediction without UCB exploration or warm-start priors) collapsed onto Tier 1 (\$0.002820, simulated quality 0.769).
+
+Comparing LinUCB-Warm with the Static Heuristic Router clarifies the practical trade-off. In simulation, Static-Rule matches LinUCB-Warm on cost (\$0.017208 vs. \$0.016857) while achieving higher simulated quality (0.978 vs. 0.908), perfect syntax validity (1.000 vs. 0.963), and lower P95 latency (533.4~ms vs. 748.3~ms). However, Static-Rule requires ground-truth category labels at inference time, whereas LinUCB-Warm operates on raw prompt text without annotations and supports online failover.
+
+Because Greetings and Math constitute 40\% of the benchmark (and the free fastpath handles 37\% of all queries), we also computed costs strictly over the 60 non-fastpath queries (Factual, Coding, Reasoning). On non-fastpath categories alone, Fixed-T6 costs \$0.046690, LinUCB-Warm costs \$0.017143 (63.28\% savings), and Static-Rule costs \$0.017190 (63.18\% savings), confirming that savings persist without trivial fastpath queries.
+
+\subsection{Trade-Off Analysis: Fastpath Ablation, Regret, and Dispatch}
+Comparing each policy against its own Fastpath-OFF counterpart in Table~\ref{tab:benchmark_results} shows heterogeneous gains: fastpath reduces cost by 8.45\% and P50 latency by 103.2~ms for LinUCB-Warm (\$0.016857 vs. \$0.018414; 254.6 vs. 357.8~ms), by 17.09\% and 124.2~ms for LinUCB-Cold, by 6.88\% and 90.5~ms for Fixed-T6, and by only 1.20\% and 2.2~ms for Static-Rule (which already routes trivial queries to Tier 1). Compared directly against Fixed-T6 (Fastpath-OFF) (\$0.050468), LinUCB-Warm (Fastpath-OFF) achieves a 63.51\% cost reduction.
+
+Fig.~\ref{fig:results_panel}(a) shows that LinUCB-Warm's cumulative pseudo-regret grows more slowly than the Fixed-T6 baseline over the 100-query horizon. Fig.~\ref{fig:results_panel}(b) traces the cost-quality Pareto frontier for $w_c \in [0.10, 0.50]$, spanning \$0.0149 to \$0.0195 cost and $[0.88, 0.93]$ simulated quality. Table~\ref{tab:tier_shares} and Fig.~\ref{fig:results_panel}(c) report the tier dispatch share across 1,000 queries.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\caption{TIER DISPATCH SHARE BY CATEGORY (\%) ($N=1,000$)}
+\label{tab:tier_shares}
+\begin{tabular}{@{}lcccccccc@{}}
+\toprule
+\textbf{Category} & \textbf{FP} & \textbf{T1} & \textbf{T2} & \textbf{T3} & \textbf{T4} & \textbf{T5} & \textbf{T6} & \textbf{Total} \\ \midrule
+Greeting & 100.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 0.0 & 100.0 \\
+Math & 85.0 & 5.5 & 4.5 & 0.5 & 2.5 & 1.0 & 1.0 & 100.0 \\
+Factual & 0.0 & 22.0 & 22.5 & 19.0 & 13.5 & 11.5 & 11.5 & 100.0 \\
+Coding & 0.0 & 5.5 & 11.0 & 21.0 & 17.0 & 29.5 & 16.0 & 100.0 \\
+Reasoning & 0.0 & 5.0 & 7.5 & 20.0 & 21.5 & 32.5 & 13.5 & 100.0 \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{1.8pt}
+\caption{HELD-OUT SUITE GENERALIZATION (60 UNSEEN QUERIES, 10 SEEDS)}
+\label{tab:heldout}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Policy} & \textbf{Cost (\$/run)} & \textbf{Savings} & \textbf{P50 Lat} & \textbf{Sim. Quality} \\ \midrule
+Fixed-T1 & \$0.001635 $\pm$ 0.000000 & 94.00\% & 221.3 ms & 0.726 $\pm$ 0.001 \\
+MixLLM-Style~\cite{wang2025mixllm} & \$0.001635 $\pm$ 0.000000 & 94.00\% & 177.0 ms & 0.770 $\pm$ 0.001 \\
+Empirical-Oracle & \$0.002954 $\pm$ 0.000000 & 89.16\% & 210.2 ms & 0.891 $\pm$ 0.011 \\
+$\epsilon$-Greedy & \$0.003945 $\pm$ 0.002076 & 85.52\% & 273.3 ms & 0.827 $\pm$ 0.085 \\
+LinUCB-Cold & \$0.005981 $\pm$ 0.000489 & 78.05\% & 245.4 ms & 0.885 $\pm$ 0.014 \\
+\textbf{LinUCB (Carried)} & \textbf{\$0.007363 $\pm$ 0.001304} & \textbf{72.98\%} & \textbf{232.7 ms} & \textbf{0.890 $\pm$ 0.012} \\
+Thompson Sampling & \$0.008228 $\pm$ 0.001415 & 69.81\% & 227.5 ms & 0.869 $\pm$ 0.013 \\
+Random & \$0.008961 $\pm$ 0.000768 & 67.12\% & 237.9 ms & 0.876 $\pm$ 0.010 \\
+Static Heuristic & \$0.009608 $\pm$ 0.000000 & 64.75\% & 331.6 ms & 0.980 $\pm$ 0.001 \\
+\textbf{LinUCB (Fresh)} & \textbf{\$0.010642 $\pm$ 0.000966} & \textbf{60.95\%} & \textbf{272.1 ms} & \textbf{0.919 $\pm$ 0.006} \\
+FrugalGPT Cascade & \$0.011470 $\pm$ 0.001573 & 57.91\% & 254.8 ms & 0.880 $\pm$ 0.007 \\
+Capability-Oracle & \$0.014287 $\pm$ 0.000000 & 47.58\% & 332.3 ms & 0.981 $\pm$ 0.001 \\
+Fixed-T6 & \$0.027254 $\pm$ 0.000000 & 0.00\% & 708.2 ms & 0.987 $\pm$ 0.001 \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Held-Out Generalization}
+Table~\ref{tab:heldout} reports generalization on the 60 unseen queries. LinUCB (Carried) reduces cost to \$0.007363 $\pm$ 0.001304 (72.98\% savings vs. Fixed-T6) at 0.890 $\pm$ 0.012 simulated quality, whereas LinUCB (Fresh) costs \$0.010642 $\pm$ 0.000966 (60.95\% savings) at higher simulated quality (0.919 $\pm$ 0.006), illustrating a clear cost-quality trade-off.
+
+\subsection{Fault Injection and Provider Drift}
+Across 60 fault-injection trials on Tiers 1, 4, and 5, the circuit breaker opened after two consecutive failures in 100\% of trials, rejected open circuits in 0.0012~ms, failed over in 2.04~ms mean, and recovered after the 30~s cooldown. Under a simulated 35\% Tier-4 failure injection at step $t = 50$ (Table~\ref{tab:drift} and Fig.~\ref{fig:results_panel}(d)), Static-Rule still achieved the highest post-drift reward (0.266) and total cumulative reward (35.31), and none of the LinUCB variants outperformed it. However, the experiment demonstrates that exponential discounting ($\gamma = 0.95$) improves over standard LinUCB ($\gamma = 1.00$), raising post-drift mean reward from 0.246 to 0.263 and cumulative reward from 32.99 to 34.18.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{3pt}
+\caption{ADAPTATION TO NON-STATIONARY DRIFT AT STEP $t = 50$}
+\label{tab:drift}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Policy} & \textbf{Pre-Drift} & \textbf{Post-Drift} & \textbf{Total} & \textbf{$\Delta$ Recov} \\ \midrule
+LinUCB ($\gamma = 1.00$) & 0.414 & 0.246 & 32.99 & -0.168 \\
+LinUCB ($\gamma = 0.98$) & 0.417 & 0.249 & 33.32 & -0.167 \\
+\textbf{LinUCB ($\gamma = 0.95$)} & \textbf{0.420} & \textbf{0.263} & \textbf{34.18} & \textbf{-0.157} \\
+Static-Rule (Fixed) & 0.440 & 0.266 & 35.31 & -0.174 \\ \bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Live Provider Validation}
+To test behavior under real network latency and rate limits, we executed all 100 Primary Benchmark queries across 3 random seeds (42--44; 300 requests per policy, 1,200 total) against the live Google Gemini and Groq APIs using the same structural quality verifier ($Q_t$) and `max_tokens=512`. Table~\ref{tab:live_val} reports the measured results.
+
+\begin{table}[t]
+\centering
+\scriptsize
+\setlength{\tabcolsep}{2.2pt}
+\caption{LIVE PROVIDER VALIDATION (100 QUERIES $\times$ 3 SEEDS, REAL GEMINI & GROQ APIS)}
+\label{tab:live_val}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+\textbf{Policy} & \textbf{Cost (\$/100q)} & \textbf{P50 / P95 Lat (ms)} & \textbf{Struct. Qual} & \textbf{Completion} \\ \midrule
+Fixed-T6 & \$0.000000 $\pm$ 0.000000 & 130.0 / 260.6 & 0.370 $\pm$ 0.000 & 37.0\% \\
+Static-Rule & \$0.007636 $\pm$ 0.003617 & 59.2 / 1481.3 & 0.518 $\pm$ 0.068 & 53.3\% \\
+Random & \$0.016338 $\pm$ 0.002138 & 921.2 / 2509.7 & 0.819 $\pm$ 0.015 & 87.0\% \\
+\textbf{LinUCB-Warm} & \textbf{\$0.028386 $\pm$ 0.003615} & \textbf{1051.6 / 15633.1} & \textbf{0.933 $\pm$ 0.005} & \textbf{100.0\%} \\ \bottomrule
+\end{tabular}
+\end{table}
+
+Live results differed markedly from the simulation due to real upstream rate limits and token lengths. Fixed-T6 (\texttt{gemini-3.8-flash}) suffered 186 HTTP 429 and 3 HTTP 503 errors across 189 live calls, completing only the 37\% local fastpath queries (\$0.000000 API spend, 0.370 quality). Static-Rule suffered 135 HTTP 429 errors (53.3\% completion, 0.518 quality) because it lacked circuit-breaker failover. In contrast, LinUCB-Warm achieved 100.0\% completion (300/300 HTTP 200) and 0.933 $\pm$ 0.005 structural quality by tripping breakers and failing over to healthy tiers. Its higher live cost (\$0.028386 vs. \$0.016857 simulated) and tail latency (P95 = 15,633.1~ms) reflect longer live model outputs (mean 413.1 completion tokens) and failover retries when Tier 6 stalled.
+
+\section{Discussion and Limitations}
+Four limitations apply. First, simulated savings and latencies in Tables~\ref{tab:benchmark_results}--\ref{tab:drift} are largely determined by configured price and log-normal latency assumptions, so simulation results are not proof of real-world performance. Second, linear LinUCB assumes reward is linear in 16-D TF-IDF/SVD features, and $V_k$ is fitted offline on 50 passages. Third, the local verifier checks structural validity rather than open-ended semantic accuracy. Fourth, live validation demonstrates resilience under real rate limits, but live cost and tail latency depend on account-level quotas and model output verbosity.
+
+\section{Conclusion and Future Work}
+We presented a contextual bandit LLM router combining sub-millisecond local TF-IDF/SVD features, decoupled hard-constraint filtering, Disjoint LinUCB with Sherman--Morrison updates, and circuit-breaker failover. In simulation-based evaluation across 10 seeds, LinUCB-Warm cut cost by 64.13\% (63.28\% on non-fastpath queries) and median latency by 63.93\% vs. Fixed-T6 with 0.908 simulated quality, and saved 72.98\% on held-out queries. In live validation on Gemini and Groq APIs, LinUCB-Warm achieved 100.0\% completion and 0.933 structural quality while Fixed-T6 (37.0\%) and Static-Rule (53.3\%) failed under rate limits. Future work will evaluate semantic reward judges and neural embeddings under the same latency budget.
+
+\section*{Data and Code Availability}
+Benchmark suites, live validation logs, and scripts are available at: \url{https://github.com/tekumudi/smart-llm-router}.
+
+\section*{Acknowledgment}
+The authors thank the Department of Information Technology, Alliance School of Advanced Computing, Alliance University, Bengaluru, for computational infrastructure support. During manuscript preparation and experimental scripting, AI-assisted development tools were utilized for code refactoring, automated formatting, and copy-editing. All experimental runs, statistical calculations, and analytical conclusions were independently executed and verified by the authors.
+
+\bibliographystyle{IEEEtran}
+\bibliography{references}
+
+\end{document}

@@ -42,8 +42,42 @@ def _row_to_dict(row: Any) -> Optional[Dict[str, Any]]:
     return dict(row)
 
 
+def _extract_tier_num(tier_id: str) -> int:
+    m = re.match(r"^tier_(\d+)$", str(tier_id))
+    return int(m.group(1)) if m else 9999
+
+
+def normalize_tier_orders() -> None:
+    """Ensures tiers with unassigned (null/0) tier_order get a valid sequential order."""
+    try:
+        tracker = _get_active_tracker()
+        with tracker._lock, tracker._connect() as conn:
+            rows = conn.execute("SELECT tier_id, tier_order FROM tier_definitions").fetchall()
+            valid_orders = [r["tier_order"] for r in rows if r["tier_order"] is not None and r["tier_order"] > 0]
+            if len(valid_orders) == len(rows) and len(set(valid_orders)) == len(rows):
+                return
+
+            sorted_rows = sorted(
+                rows,
+                key=lambda r: (
+                    r["tier_order"] if (r["tier_order"] is not None and r["tier_order"] > 0) else 9999,
+                    _extract_tier_num(r["tier_id"]),
+                ),
+            )
+            now_iso = datetime.now(timezone.utc).isoformat()
+            for idx, r in enumerate(sorted_rows, start=1):
+                conn.execute(
+                    "UPDATE tier_definitions SET tier_order = ?, updated_at = ? WHERE tier_id = ?",
+                    (idx, now_iso, r["tier_id"]),
+                )
+            conn.commit()
+    except Exception:
+        pass
+
+
 def list_tiers(include_disabled: bool = False) -> List[Dict[str, Any]]:
     """Lists all configured tiers ordered by tier_order ASC, tier_id ASC."""
+    normalize_tier_orders()
     tracker = _get_active_tracker()
     with tracker._lock, tracker._connect() as conn:
         if include_disabled:
@@ -319,5 +353,14 @@ def clear_conversation_pins_for_tier(tier_id: str) -> int:
         cursor = conn.execute(
             "DELETE FROM conversation_pins WHERE tier_id = ?", (tier_id,)
         )
+        conn.commit()
+        return cursor.rowcount
+
+
+def clear_all_conversation_pins() -> int:
+    """Clears all conversation sticky pins."""
+    tracker = _get_active_tracker()
+    with tracker._lock, tracker._connect() as conn:
+        cursor = conn.execute("DELETE FROM conversation_pins")
         conn.commit()
         return cursor.rowcount

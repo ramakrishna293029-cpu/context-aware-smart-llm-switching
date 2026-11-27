@@ -13,8 +13,9 @@ Binary hard-constraint filtering with sub-millisecond execution (< 0.1 ms).
 from dataclasses import dataclass
 import math
 import sys
+import threading
 import time
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from .circuit import ProviderCircuit, circuits as default_circuits
 from .config import Settings, settings as default_settings
@@ -120,6 +121,43 @@ def _is_circuit_open(circuit_reg: Any, model_id: str) -> bool:
     except Exception:
         # Secondary circuit telemetry failure: fail-open to preserve routing availability
         return False
+
+
+class BandwidthHeadroomTracker:
+    """Thread-safe, TTL-bounded tracker for dynamic per-model token/TPM caps."""
+
+    def __init__(self, default_ttl_s: float = 60.0) -> None:
+        self._lock = threading.Lock()
+        self._caps: Dict[str, Tuple[int, float]] = {}  # model_id -> (max_tokens, expires_at)
+        self._default_ttl_s = default_ttl_s
+
+    def record_cap(self, model_id: str, max_tokens: int, ttl_s: Optional[float] = None) -> None:
+        if not model_id or max_tokens <= 0:
+            return
+        exp = time.monotonic() + (ttl_s if ttl_s is not None else self._default_ttl_s)
+        with self._lock:
+            existing = self._caps.get(model_id)
+            if existing and existing[1] > time.monotonic():
+                max_tokens = min(existing[0], max_tokens)
+            self._caps[model_id] = (int(max_tokens), exp)
+
+    def get_cap(self, model_id: str) -> Optional[int]:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._caps.get(model_id)
+            if not entry:
+                return None
+            if entry[1] <= now:
+                self._caps.pop(model_id, None)
+                return None
+            return entry[0]
+
+    def clear(self) -> None:
+        with self._lock:
+            self._caps.clear()
+
+
+bandwidth_tracker = BandwidthHeadroomTracker()
 
 
 class EligibilityFilter:
@@ -270,11 +308,21 @@ class EligibilityFilter:
             model_id = getattr(model, "model_id", str(model))
 
             # 1. Provider Health & Circuit Breaker
-            if _is_circuit_open(circuit_reg, model_id):
+            if _is_circuit_open(circuit_reg, model) or _is_circuit_open(circuit_reg, model_id):
                 ineligible_models[model_id] = (
                     f"Circuit breaker tripped / cooling down for model '{model_id}'"
                 )
                 continue
+
+            try:
+                from .bayesian import global_health_tracker
+                if global_health_tracker.is_in_cooldown(model_id):
+                    ineligible_models[model_id] = (
+                        f"Model '{model_id}' is currently in rate-limit cooldown"
+                    )
+                    continue
+            except Exception:
+                pass
 
             # 2. Context Window Limit (Validate context_window > 0 and within capacity)
             raw_context_window = getattr(model, "context_window", None)
@@ -289,10 +337,18 @@ class EligibilityFilter:
                 )
                 continue
 
-            if total_tokens > context_window:
+            effective_limit = context_window
+            raw_max_in = getattr(model, "max_input_tokens", None)
+            raw_tpm = getattr(model, "tpm_limit", None)
+            live_cap = bandwidth_tracker.get_cap(model_id)
+            for lim in (raw_max_in, raw_tpm, live_cap):
+                if isinstance(lim, (int, float)) and lim > 0:
+                    effective_limit = min(effective_limit, int(lim))
+
+            if total_tokens > effective_limit:
                 ineligible_models[model_id] = (
                     f"Context window exceeded: requested {total_tokens} tokens "
-                    f"(in={in_tok}, out={out_tok}) > context window {context_window}"
+                    f"(in={in_tok}, out={out_tok}) > effective limit {effective_limit}"
                 )
                 continue
 

@@ -16,6 +16,7 @@ from contextlib import asynccontextmanager
 import json
 import logging
 import math
+import numpy as np
 import os
 import sqlite3
 import threading
@@ -110,6 +111,7 @@ async def lifespan(app: FastAPI):
     # Shutdown: gracefully flush telemetry write queue to SQLite and cancel catalog tasks
     try:
         tracker.flush_sync()
+        tracker.stop()
     except Exception as e:
         logger.warning(f"Telemetry graceful flush on shutdown: {e}")
     try:
@@ -733,12 +735,14 @@ async def route_preview(
     selected_model = decision.selected_model
     fallback_chain = decision.fallback_chain
 
-    # Sticky Conversation Pinning
+    # Sticky Conversation Pinning with Context Awareness
     conv_id = getattr(req, "conversation_id", None) if req else None
     if conv_id:
         try:
             pin = tiers_store.get_or_set_conversation_pin(conv_id)
-            if pin and pin.get("tier_id"):
+            is_specialized = an_dec.task_type in ("coding", "reasoning", "agentic", "creative", "analysis", "math")
+            is_escalated = an_dec.complexity in ("medium", "hard", "frontier")
+            if an_dec.context_required and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
                 pinned_match = None
                 for m in eligible_set.eligible_models:
                     if m.tier == pin["tier_id"]:
@@ -747,6 +751,13 @@ async def route_preview(
                 if pinned_match:
                     selected_model = pinned_match
                     fallback_chain = [m for m in eligible_set.eligible_models if m.model_id != selected_model.model_id]
+                else:
+                    tiers_store.get_or_set_conversation_pin(
+                        conv_id,
+                        tier_id=selected_model.tier,
+                        model_key=f"{selected_model.provider}:{selected_model.endpoint_model}",
+                        arm_epoch=getattr(selected_model, "arm_epoch", 1) or 1,
+                    )
             else:
                 tiers_store.get_or_set_conversation_pin(
                     conv_id,
@@ -872,9 +883,22 @@ async def feedback(req: FeedbackRequest):
         query = req_row.get("query")
         if model_id and query:
             try:
-                x_t = feature_extractor.extract(query)
+                # Use stored feature vector if available; otherwise extract
+                if req_row.get("feature_vector") and isinstance(req_row["feature_vector"], (list, tuple)):
+                    x_t = np.array(req_row["feature_vector"], dtype=np.float64)
+                else:
+                    x_t = feature_extractor.extract(query)
                 reward = 1.0 if req.rating == 1 else -1.0
-                linucb_router.update(model_id, x_t, reward)
+                
+                # Resolve to active LinUCB arm key if needed
+                arm_key = model_id
+                if arm_key not in linucb_router.arms:
+                    for k in linucb_router.arms.keys():
+                        if model_id in k or k.endswith(f"-{model_id}"):
+                            arm_key = k
+                            break
+
+                linucb_router.update(arm_key, x_t, reward)
                 linucb_router.save_state()
             except Exception as e:
                 logging.getLogger("uvicorn.error").warning(f"Failed to update LinUCB on feedback: {e}")

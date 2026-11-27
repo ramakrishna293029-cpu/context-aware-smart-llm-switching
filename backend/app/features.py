@@ -6,6 +6,7 @@ contextual vectors for multi-armed bandit exploration and exploitation.
 """
 
 from collections import OrderedDict
+import hashlib
 import threading
 from typing import Any, List, Optional
 import numpy as np
@@ -161,16 +162,30 @@ class ContextFeatureExtractor:
             return self._fallback_vector.copy()
 
         combined_text = " ".join(text_segments)
+        cache_key = hashlib.sha1(combined_text.encode("utf-8", errors="ignore")).hexdigest()
 
         # Fast path: Return cached normalized feature vector under lock
         with self._cache_lock:
-            cached = self._vector_cache.get(combined_text)
+            cached = self._vector_cache.get(cache_key)
             if cached is not None:
-                self._vector_cache.move_to_end(combined_text)
+                self._vector_cache.move_to_end(cache_key)
                 return cached.copy()
 
+        # Bound TF-IDF transform input for multi-megabyte prompts to keep latency < 2ms
+        if len(combined_text) > 16384:
+            mid_start = max(0, (len(combined_text) // 2) - 2048)
+            sampled_text = (
+                combined_text[:6144]
+                + " "
+                + combined_text[mid_start : mid_start + 4096]
+                + " "
+                + combined_text[-6144:]
+            )
+        else:
+            sampled_text = combined_text
+
         # TF-IDF sparse transform
-        tfidf_vec = self._vectorizer.transform([combined_text])
+        tfidf_vec = self._vectorizer.transform([sampled_text])
 
         # If all tokens are unseen / zero-vector, return uniform fallback unit vector
         if tfidf_vec.nnz == 0:
@@ -191,8 +206,8 @@ class ContextFeatureExtractor:
 
         # Cache extracted vector
         with self._cache_lock:
-            self._vector_cache[combined_text] = unit_vector
-            self._vector_cache.move_to_end(combined_text)
+            self._vector_cache[cache_key] = unit_vector
+            self._vector_cache.move_to_end(cache_key)
             while len(self._vector_cache) > self._max_cache_size:
                 self._vector_cache.popitem(last=False)
 

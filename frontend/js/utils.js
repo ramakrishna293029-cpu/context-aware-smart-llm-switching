@@ -37,11 +37,15 @@ const SANITIZE_CONFIG = {
     "ul", "ol", "li", "h1", "h2", "h3", "h4", "table", "thead", "tbody",
     "tr", "th", "td", "hr", "a", "div", "span", "button", "svg", "use",
     "details", "summary",
+    "math", "semantics", "mrow", "mi", "mn", "mo", "mfrac", "msqrt", "mroot",
+    "msup", "msub", "msubsup", "munder", "mover", "munderover", "mtable",
+    "mtr", "mtd", "mtext", "mspace", "annotation",
   ],
   ALLOWED_ATTR: [
     "class", "href", "target", "rel", "title", "type", "aria-label",
     "aria-hidden", "aria-expanded", "aria-controls", "aria-describedby",
-    "role", "open", "viewBox",
+    "role", "open", "viewBox", "display", "mathvariant", "columnspacing",
+    "rowspacing", "xmlns", "encoding",
   ],
   FORBID_ATTR: ["style", "onerror", "onload", "onclick"],
 };
@@ -74,8 +78,119 @@ export function sanitizeHtml(rawHtml) {
   return policy ? policy.createHTML(clean) : clean;
 }
 
+function _protectMath(text) {
+  const placeholders = [];
+  let s = String(text);
+
+  // 1. Block math: $$...$$ and \[...\]
+  s = s.replace(/\$\$([\s\S]+?)\$\$/g, (_m, formula) => {
+    const id = `___MATH_BLOCK_${placeholders.length}___`;
+    placeholders.push({ formula, display: true });
+    return id;
+  });
+  s = s.replace(/\\\[([\s\S]+?)\\\]/g, (_m, formula) => {
+    const id = `___MATH_BLOCK_${placeholders.length}___`;
+    placeholders.push({ formula, display: true });
+    return id;
+  });
+
+  // 2. Inline math: \(...\)
+  s = s.replace(/\\\(([\s\S]+?)\\\)/g, (_m, formula) => {
+    const id = `___MATH_INLINE_${placeholders.length}___`;
+    placeholders.push({ formula, display: false });
+    return id;
+  });
+
+  // 3. Fallback bracket math blocks: e.g. [ \sqrt{2} = \frac{p}{q} ]
+  s = s.replace(/(?:^|\n)\s*\[\s*(\\[a-zA-Z]+[\s\S]*?)\s*\](?:\s*(?:\n|$))/g, (_m, formula) => {
+    const id = `\n\n___MATH_BLOCK_${placeholders.length}___\n\n`;
+    placeholders.push({ formula, display: true });
+    return id;
+  });
+
+  // 4. Fallback parenthesis inline math: e.g. (\sqrt{2})
+  s = s.replace(/(?:^|\s|\()\(\s*(\\[a-zA-Z]+[^\)]*?)\s*\)/g, (match, formula) => {
+    const id = `___MATH_INLINE_${placeholders.length}___`;
+    placeholders.push({ formula, display: false });
+    return match.startsWith(" ") ? ` ${id}` : id;
+  });
+
+  // 5. Standard inline math: $...$ (ignoring standalone currency like $10 or $0.50)
+  s = s.replace(/(^|[^\\])\$([^\$\n]+?)\$/g, (match, prefix, formula) => {
+    if (/^\s*\d+([.,]\d+)?\s*$/.test(formula)) return match;
+    const id = `___MATH_INLINE_${placeholders.length}___`;
+    placeholders.push({ formula, display: false });
+    return `${prefix}${id}`;
+  });
+
+  return { text: s, placeholders };
+}
+
+function _restoreMath(html, placeholders) {
+  if (!placeholders || placeholders.length === 0) return html;
+  const katexLib = typeof window !== "undefined" ? window.katex : globalThis.katex;
+
+  return html.replace(/___MATH_(BLOCK|INLINE)_(\d+)___/g, (match, type, indexStr) => {
+    const idx = parseInt(indexStr, 10);
+    const item = placeholders[idx];
+    if (!item) return match;
+    const isDisplay = item.display;
+    const formula = item.formula.trim();
+
+    if (katexLib && typeof katexLib.renderToString === "function") {
+      try {
+        return katexLib.renderToString(formula, {
+          displayMode: isDisplay,
+          throwOnError: false,
+        });
+      } catch (err) {
+        console.warn("KaTeX renderToString error:", err);
+      }
+    }
+    return isDisplay
+      ? `<div class="katex-display-fallback">\\[${escapeHtml(formula)}\\]</div>`
+      : `<span class="katex-inline-fallback">\\(${escapeHtml(formula)}\\)</span>`;
+  });
+}
+
+let _cachedMarkedRenderer = null;
+let _cachedMarkedLib = null;
+
+function _getMarkedInstance(markedLib) {
+  if (_cachedMarkedLib === markedLib && _cachedMarkedRenderer) {
+    return markedLib;
+  }
+  const renderer = new markedLib.Renderer();
+  renderer.code = function (codeOrToken, infoString) {
+    let code = codeOrToken;
+    let lang = infoString;
+    if (typeof codeOrToken === "object" && codeOrToken !== null) {
+      code = codeOrToken.text || "";
+      lang = codeOrToken.lang || "";
+    }
+    const language = (lang || "code").trim();
+    return `<div class="code-block-wrap">
+      <div class="code-block-header">
+        <span class="code-lang-tag">${escapeHtml(language)}</span>
+        <button type="button" class="btn-copy-code" title="Copy code" aria-label="Copy code">Copy</button>
+      </div>
+      <pre class="code-block-pre"><code class="language-${escapeHtml(language)}">${escapeHtml(code)}</code></pre>
+    </div>`;
+  };
+
+  markedLib.setOptions({
+    renderer,
+    gfm: true,
+    breaks: true,
+  });
+
+  _cachedMarkedLib = markedLib;
+  _cachedMarkedRenderer = renderer;
+  return markedLib;
+}
+
 /**
- * Formats complete Markdown text into sanitized HTML with clean code blocks.
+ * Formats complete Markdown text into sanitized HTML with clean code blocks and rendered math.
  * @param {string} text
  * @returns {string}
  */
@@ -84,32 +199,12 @@ export function formatMarkdown(text) {
   try {
     const markedLib = typeof window !== "undefined" ? window.marked : globalThis.marked;
     if (markedLib) {
-      const renderer = new markedLib.Renderer();
-      renderer.code = function (codeOrToken, infoString) {
-        let code = codeOrToken;
-        let lang = infoString;
-        if (typeof codeOrToken === "object" && codeOrToken !== null) {
-          code = codeOrToken.text || "";
-          lang = codeOrToken.lang || "";
-        }
-        const language = (lang || "code").trim();
-        return `<div class="code-block-wrap">
-          <div class="code-block-header">
-            <span class="code-lang-tag">${escapeHtml(language)}</span>
-            <button type="button" class="btn-copy-code" title="Copy code" aria-label="Copy code">Copy</button>
-          </div>
-          <pre class="code-block-pre"><code class="language-${escapeHtml(language)}">${escapeHtml(code)}</code></pre>
-        </div>`;
-      };
+      _getMarkedInstance(markedLib);
 
-      markedLib.setOptions({
-        renderer,
-        gfm: true,
-        breaks: true,
-      });
-
-      const rawHtml = markedLib.parse(String(text));
-      return sanitizeHtml(rawHtml);
+      const { text: protectedText, placeholders } = _protectMath(String(text));
+      const rawHtml = markedLib.parse(protectedText);
+      const cleanHtml = sanitizeHtml(rawHtml);
+      return _restoreMath(cleanHtml, placeholders);
     }
   } catch (err) {
     console.warn("Markdown parse failed:", err);
@@ -588,6 +683,8 @@ export function humanizeError(err) {
     rawMessage = err.message;
   } else if (typeof err?.payload?.detail === "string") {
     rawMessage = err.payload.detail;
+  } else if (Array.isArray(err?.payload?.detail)) {
+    rawMessage = err.payload.detail.map((d) => d.msg || d.message || JSON.stringify(d)).join("; ");
   } else if (err?.payload?.detail?.message) {
     rawMessage = err.payload.detail.message;
   }
@@ -629,6 +726,17 @@ export function humanizeError(err) {
       actionLabel: "Adjust Limits",
       secondaryAction: "fastest",
       secondaryActionLabel: "Retry with fastest",
+      rawDetail,
+    };
+  }
+  if (status === 422 || /422|unprocessable|validation|too long|schema/i.test(rawMessage)) {
+    return {
+      title: "Input prompt exceeds limit or is invalid",
+      detail: rawMessage || "The prompt exceeds the maximum allowed size or format requirements.",
+      action: "retry",
+      actionLabel: "Shorten Prompt",
+      secondaryAction: null,
+      secondaryActionLabel: null,
       rawDetail,
     };
   }

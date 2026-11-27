@@ -5,8 +5,11 @@ Supports unary generateContent and streaming streamGenerateContent with metadata
 Includes resilient fallback for Tier 6 (gemini-3.8-flash -> gemini-3.5-flash).
 """
 
+import email.utils
 import json
+import re
 import time
+from datetime import datetime, timezone
 from typing import TYPE_CHECKING, Any, AsyncIterator, Dict, List, Optional
 
 import httpx
@@ -14,6 +17,7 @@ import httpx
 from ..config import settings
 from ..schemas import ChatMessage
 from .base import (
+    ContextLengthExceededError,
     InvalidApiKeyError,
     InvalidResponseError,
     LLMAdapter,
@@ -35,10 +39,19 @@ _STATUS_ERRORS = {
     403: InvalidApiKeyError,
     404: ModelUnavailableError,
     408: ProviderTimeoutError,
+    413: ContextLengthExceededError,
     429: RateLimitError,
     500: ProviderUnavailableError,
     503: ProviderUnavailableError,
 }
+
+_GEMINI_CONTEXT_PATTERNS = (
+    "exceeds the maximum number of tokens",
+    "input token count",
+    "context length",
+    "token limit",
+    "request payload size exceeds",
+)
 
 
 def _build_headers(model: "ModelSpec") -> Dict[str, str]:
@@ -95,15 +108,79 @@ def _to_gemini_payload(
     return payload, system_instruction
 
 
+RETRY_IN_REGEX = re.compile(r"try again in ([\d\.]+)\s*(s|sec|seconds|ms)?", re.IGNORECASE)
+
+
+def _parse_retry_after(resp: httpx.Response, body_text: Optional[str] = None) -> Optional[float]:
+    """Parse numeric seconds or HTTP-date from Retry-After header or response body message."""
+    resp_headers = getattr(resp, "headers", None)
+    if resp_headers and hasattr(resp_headers, "get"):
+        raw = resp_headers.get("retry-after") or resp_headers.get("Retry-After")
+        if raw:
+            raw = raw.strip()
+            try:
+                val = float(raw)
+                return max(0.0, val)
+            except (ValueError, TypeError):
+                pass
+
+            try:
+                target_dt = email.utils.parsedate_to_datetime(raw)
+                if target_dt is not None:
+                    if target_dt.tzinfo is None:
+                        target_dt = target_dt.replace(tzinfo=timezone.utc)
+                    now = datetime.now(timezone.utc)
+                    diff = (target_dt - now).total_seconds()
+                    return max(0.0, diff)
+            except Exception:
+                pass
+
+    if body_text:
+        m = RETRY_IN_REGEX.search(body_text)
+        if m:
+            val_str, unit = m.group(1), (m.group(2) or "s").lower()
+            try:
+                val = float(val_str)
+                if unit == "ms":
+                    val /= 1000.0
+                return max(0.0, val)
+            except (ValueError, TypeError):
+                pass
+
+    return None
+
+
 def _error_from_response(model: "ModelSpec", resp: httpx.Response) -> LLMAdapterError:
     body = ""
     try:
         data = resp.json()
-        body = data.get("error", {}).get("message", "") or resp.text[:250]
+        if isinstance(data, dict):
+            err_obj = data.get("error")
+            if isinstance(err_obj, dict):
+                body = err_obj.get("message", "") or resp.text[:250]
+            elif isinstance(err_obj, str):
+                body = err_obj
+            else:
+                body = resp.text[:250]
+        else:
+            body = resp.text[:250]
     except Exception:
-        body = resp.text[:250]
-    error_cls = _STATUS_ERRORS.get(resp.status_code, ProviderUnavailableError)
-    return error_cls(f"Gemini API ({model.endpoint_model}): HTTP {resp.status_code} - {body}")
+        body = resp.text[:250] if hasattr(resp, "text") else ""
+
+    body = (body or "").strip() or f"status {resp.status_code}"
+    body_lower = body.lower()
+    if resp.status_code == 413 or (
+        resp.status_code == 400 and any(p in body_lower for p in _GEMINI_CONTEXT_PATTERNS)
+    ):
+        error_cls = ContextLengthExceededError
+    else:
+        error_cls = _STATUS_ERRORS.get(resp.status_code, ProviderUnavailableError)
+    retry_s = _parse_retry_after(resp, body)
+    return error_cls(
+        f"Gemini API ({model.endpoint_model}): HTTP {resp.status_code} - {body}",
+        status_code=resp.status_code,
+        retry_after_s=retry_s,
+    )
 
 
 class GeminiAdapter(LLMAdapter):
@@ -124,9 +201,9 @@ class GeminiAdapter(LLMAdapter):
                 keepalive_expiry=30.0,
             )
             timeout = httpx.Timeout(
-                timeout=settings.request_timeout_seconds,
-                connect=10.0,
-                read=settings.request_timeout_seconds,
+                timeout=max(30.0, settings.request_timeout_seconds),
+                connect=5.0,
+                read=max(30.0, settings.request_timeout_seconds),
                 write=10.0,
                 pool=10.0,
             )
@@ -165,7 +242,8 @@ class GeminiAdapter(LLMAdapter):
         try:
             resp = await client.post(url, headers=headers, json=payload)
         except httpx.TimeoutException as exc:
-            raise ProviderTimeoutError(f"Gemini timed out: {exc}") from exc
+            msg = str(exc).strip()
+            raise ProviderTimeoutError(f"Gemini timed out: {msg or 'read timeout'}") from exc
         except httpx.ConnectError as exc:
             raise ProviderUnavailableError(f"Gemini unreachable: {exc}") from exc
         except httpx.HTTPError as exc:
@@ -222,6 +300,9 @@ class GeminiAdapter(LLMAdapter):
             return await self._execute_generate(
                 model, model.endpoint_model, messages, json_mode=json_mode, **kwargs
             )
+        except (RateLimitError, InvalidApiKeyError):
+            # API key exhausted or invalid - immediately raise for cross-provider fallback
+            raise
         except (ProviderUnavailableError, ModelUnavailableError, ProviderTimeoutError):
             fallback = getattr(model, "fallback_model", None)
             if not fallback and model.endpoint_model == "gemini-3.8-flash":
@@ -349,6 +430,9 @@ class GeminiAdapter(LLMAdapter):
         try:
             async for chunk in self._execute_stream(model, model.endpoint_model, messages, **kwargs):
                 yield chunk
+        except (RateLimitError, InvalidApiKeyError):
+            # API key exhausted or invalid - immediately raise for cross-provider fallback
+            raise
         except (ProviderUnavailableError, ModelUnavailableError, ProviderTimeoutError):
             fallback = getattr(model, "fallback_model", None)
             if not fallback and model.endpoint_model == "gemini-3.8-flash":

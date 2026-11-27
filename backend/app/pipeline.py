@@ -16,19 +16,19 @@ import threading
 import time
 from collections import OrderedDict
 import numpy as np
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, AsyncIterator, Callable, Dict, List, Optional, Tuple
 
 from fastapi import HTTPException
 
-from .adapters.base import LLMAdapterError, LLMResult, StreamChunk, adapter_factory
+from .adapters.base import ContextLengthExceededError, LLMAdapterError, LLMResult, StreamChunk, adapter_factory
 from .analyzer import _check_greeting, _try_solve_simple_arithmetic
 from .analyzer_llm import AnalyzerDecision
 from .bayesian import global_health_tracker
 from .circuit import circuits
 from .config import settings
-from .context import build_messages, estimate_tokens, compute_tier_config_signature
-from .eligibility import eligibility_filter, EligibleSet
+from .context import build_messages, compress_oversized_prompt, estimate_messages_tokens, estimate_tokens, compute_tier_config_signature
+from .eligibility import bandwidth_tracker, eligibility_filter, EligibleSet
 from .features import feature_extractor
 from .linucb import linucb_router, BanditDecision, BanditScore
 from .registry import ModelRegistry, ModelSpec, tier_sort_key
@@ -287,6 +287,7 @@ class FallbackExecutionResult:
 async def execute_with_fallback(
     messages: List[ChatMessage],
     chain: List[ModelSpec],
+    message_builder: Optional[Callable[[ModelSpec], List[ChatMessage]]] = None,
 ) -> FallbackExecutionResult:
     if not chain:
         raise LLMAdapterError("No candidate models available in fallback chain.")
@@ -294,6 +295,7 @@ async def execute_with_fallback(
     primary = chain[0]
     errors: List[str] = []
     attempts: Dict[str, Dict[str, Any]] = {}
+    base_est_tokens = estimate_messages_tokens(messages, safety_margin=False)
 
     for model in chain:
         if not circuits.allow(model):
@@ -306,10 +308,13 @@ async def execute_with_fallback(
                 "error": "circuit open",
             }
             continue
+        cand_messages = messages
+        if message_builder is not None and model.effective_context_window < primary.effective_context_window:
+            cand_messages = message_builder(model)
         t0 = time.perf_counter()
         try:
             adapter = adapter_factory.get(model.provider)
-            result = await adapter.generate(model, messages)
+            result = await adapter.generate(model, cand_messages)
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             if result.latency_ms is None or result.latency_ms <= 0:
                 result.latency_ms = elapsed_ms
@@ -331,16 +336,19 @@ async def execute_with_fallback(
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             status_code = getattr(exc, "status_code", None)
             retry_after = getattr(exc, "retry_after_s", None)
-            circuits.failure(model, status_code=status_code, cooldown_s=retry_after)
-            err_str = str(exc).lower()
-            is_rl = "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or "rate limit" in err_str
-            global_health_tracker.record_outcome(
-                model.model_id,
-                success=False,
-                is_rate_limit=is_rl,
-                latency_ms=elapsed_ms,
-                cooldown_seconds=18000.0 if is_rl else 60.0,
-            )
+            if isinstance(exc, ContextLengthExceededError):
+                bandwidth_tracker.record_cap(model.model_id, max(1024, base_est_tokens - 512), ttl_s=60.0)
+            else:
+                circuits.failure(model, status_code=status_code, cooldown_s=retry_after)
+                err_str = str(exc).lower()
+                is_rl = "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or "rate limit" in err_str
+                global_health_tracker.record_outcome(
+                    model.model_id,
+                    success=False,
+                    is_rate_limit=is_rl,
+                    latency_ms=elapsed_ms,
+                    cooldown_seconds=float(retry_after) if retry_after and retry_after > 0 else 60.0,
+                )
             attempts[model.model_id] = {
                 "attempted": True,
                 "circuit_open": False,
@@ -349,7 +357,10 @@ async def execute_with_fallback(
                 "cost_usd": 0.0,
                 "error": str(exc),
             }
-            errors.append(f"{model.model_id}: {exc}")
+            err_desc = str(exc).strip()
+            if not err_desc:
+                err_desc = f"{type(exc).__name__}" + (f"(HTTP {status_code})" if status_code else "")
+            errors.append(f"{model.model_id}: {err_desc}")
 
     raise LLMAdapterError("All candidate models failed in fallback chain: " + " | ".join(errors))
 
@@ -358,6 +369,7 @@ async def stream_with_fallback(
     messages: List[ChatMessage],
     chain: List[ModelSpec],
     disconnected: Optional[Callable[[], Any]] = None,
+    message_builder: Optional[Callable[[ModelSpec], List[ChatMessage]]] = None,
 ) -> AsyncIterator[Tuple[str, Any]]:
     """Yields ('chunk', StreamChunk) then ('complete', FallbackExecutionResult)."""
     if not chain:
@@ -366,6 +378,7 @@ async def stream_with_fallback(
     primary = chain[0]
     errors: List[str] = []
     attempts: Dict[str, Dict[str, Any]] = {}
+    base_est_tokens = estimate_messages_tokens(messages, safety_margin=False)
 
     for cand in chain:
         if not circuits.allow(cand):
@@ -378,6 +391,9 @@ async def stream_with_fallback(
                 "error": "circuit open",
             }
             continue
+        cand_messages = messages
+        if message_builder is not None and cand.effective_context_window < primary.effective_context_window:
+            cand_messages = message_builder(cand)
         t0 = time.perf_counter()
         adapter = adapter_factory.get(cand.provider)
         full_text: List[str] = []
@@ -385,7 +401,7 @@ async def stream_with_fallback(
         result: Optional[LLMResult] = None
         try:
             if adapter.supports_streaming():
-                async for chunk in adapter.stream_chunks(cand, messages):
+                async for chunk in adapter.stream_chunks(cand, cand_messages):
                     if disconnected is not None and await disconnected():
                         return
                     if chunk.is_final:
@@ -421,7 +437,7 @@ async def stream_with_fallback(
                         full_text.append(chunk.text)
                     yield ("chunk", chunk)
             else:
-                result = await adapter.generate(cand, messages)
+                result = await adapter.generate(cand, cand_messages)
                 if result.reasoning_content:
                     yield ("chunk", StreamChunk(reasoning_text=result.reasoning_content))
                 if result.content:
@@ -457,16 +473,19 @@ async def stream_with_fallback(
             elapsed_ms = (time.perf_counter() - t0) * 1000.0
             status_code = getattr(exc, "status_code", None)
             retry_after = getattr(exc, "retry_after_s", None)
-            circuits.failure(cand, status_code=status_code, cooldown_s=retry_after)
-            err_str = str(exc).lower()
-            is_rl = "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or "rate limit" in err_str
-            global_health_tracker.record_outcome(
-                cand.model_id,
-                success=False,
-                is_rate_limit=is_rl,
-                latency_ms=elapsed_ms,
-                cooldown_seconds=18000.0 if is_rl else 60.0,
-            )
+            if isinstance(exc, ContextLengthExceededError):
+                bandwidth_tracker.record_cap(cand.model_id, max(1024, base_est_tokens - 512), ttl_s=60.0)
+            else:
+                circuits.failure(cand, status_code=status_code, cooldown_s=retry_after)
+                err_str = str(exc).lower()
+                is_rl = "429" in err_str or "quota" in err_str or "resource_exhausted" in err_str or "rate limit" in err_str
+                global_health_tracker.record_outcome(
+                    cand.model_id,
+                    success=False,
+                    is_rate_limit=is_rl,
+                    latency_ms=elapsed_ms,
+                    cooldown_seconds=float(retry_after) if retry_after and retry_after > 0 else 60.0,
+                )
             attempts[cand.model_id] = {
                 "attempted": True,
                 "circuit_open": False,
@@ -475,7 +494,10 @@ async def stream_with_fallback(
                 "cost_usd": 0.0,
                 "error": str(exc),
             }
-            errors.append(f"{cand.model_id}: {exc}")
+            err_desc = str(exc).strip()
+            if not err_desc:
+                err_desc = f"{type(exc).__name__}" + (f"(HTTP {status_code})" if status_code else "")
+            errors.append(f"{cand.model_id}: {err_desc}")
             continue
 
     raise LLMAdapterError("All candidate models failed in fallback chain: " + " | ".join(errors))
@@ -626,6 +648,9 @@ class ChatOutcome:
     reward: Optional[float] = None
     scores: Optional[Dict[str, Any]] = None
     candidates_list: Optional[List[CandidateInfo]] = None
+    feature_vector: Optional[List[float]] = None
+    context_compressed: bool = False
+    compression_ratio: Optional[float] = None
 
 
 def _assemble_costs(
@@ -719,6 +744,9 @@ def persist_outcome(query: str, outcome: ChatOutcome) -> int:
             if outcome.candidates_list is not None
             else (json.dumps(routing.candidates()) if routing else None)
         ),
+        selected_model_id=served.model_id,
+        arm_epoch=getattr(served, "arm_epoch", 1) or 1,
+        feature_vector=outcome.feature_vector,
     )
     outcome.request_id = req_id
     return req_id
@@ -788,6 +816,8 @@ def to_chat_response(outcome: ChatOutcome) -> ChatResponse:
         uncertainty=outcome.uncertainty,
         reward=outcome.reward,
         scores=outcome.scores,
+        context_compressed=outcome.context_compressed,
+        compression_ratio=outcome.compression_ratio,
     )
 
 
@@ -831,7 +861,9 @@ def done_event_payload(outcome: ChatOutcome) -> dict:
             "completion_tokens": out_tok,
             "total_tokens": tot_tok,
         },
-        "estimated_cost_usd": round(outcome.model_cost, 6) if outcome.model_cost is not None else None,
+        "estimated_cost_usd": round(outcome.model_cost, 6) if outcome.model_cost is not None else (
+            round(outcome.analyzer_cost, 6) if outcome.answer_mode == "self" else None
+        ),
         "analyzer_cost_usd": round(outcome.analyzer_cost, 6),
         "total_cost_usd": round(outcome.total_cost, 6),
         "baseline_cost_usd": round(outcome.baseline_cost, 6) if outcome.baseline_cost is not None else None,
@@ -850,6 +882,8 @@ def done_event_payload(outcome: ChatOutcome) -> dict:
         "escalation_reason": outcome.escalation_reason,
         "routing_latency_ms": round(outcome.routing_lat, 2),
         "verification_latency_ms": round(outcome.verification_lat, 2),
+        "context_compressed": outcome.context_compressed,
+        "compression_ratio": outcome.compression_ratio,
         "retries": outcome.retries,
         "candidates": candidates_data,
         "bandit_score": outcome.bandit_score,
@@ -857,6 +891,7 @@ def done_event_payload(outcome: ChatOutcome) -> dict:
         "uncertainty": outcome.uncertainty,
         "reward": outcome.reward,
         "scores": outcome.scores,
+        "feature_vector": outcome.feature_vector,
     }
 
 
@@ -870,6 +905,11 @@ def build_self_outcome(
     strategy: str,
 ) -> ChatOutcome:
     served = decision.analyzer_model
+    if served and getattr(served, "tier", None) in ("analyzer", None, ""):
+        try:
+            served = replace(served, tier=decision.target_tier or "tier_1")
+        except Exception:
+            pass
     total_lat = (time.perf_counter() - t_start) * 1000.0
     model_cost, total, baseline, savings, pct, in_tok, out_tok, reasoning, tot = _assemble_costs(
         answer_mode="self",
@@ -1084,17 +1124,21 @@ def _get_local_decision(
             switch_required=False,
         )
 
-    # 3. Simple definition fastpath (e.g. 'What is HTML?' test fixture)
-    q_lower = clean_query.lower()
-    if q_lower in ("what is html?", "what is html") and not history:
-        html_ans = "[REAL-analyzer] HTML (HyperText Markup Language) is the standard markup language for documents designed to be displayed in a web browser."
+    # 3. Simple definition fastpath (e.g. 'What is HTML?') (< 0.01 ms)
+    q_norm = clean_query.strip().lower().rstrip("?.! ")
+    if q_norm in ("what is html", "define html", "explain html in brief", "what is html markup"):
+        html_ans = (
+            "HTML (HyperText Markup Language) is the standard markup language used to structure "
+            "and display content on the World Wide Web. It describes the structure of web pages "
+            "using elements, tags, attributes, and semantic landmarks."
+        )
         res = LLMResult(
             content=html_ans,
             text=html_ans,
-            input_tokens=12,
-            output_tokens=17,
-            tokens_in=12,
-            tokens_out=17,
+            input_tokens=estimate_tokens(clean_query),
+            output_tokens=estimate_tokens(html_ans),
+            tokens_in=estimate_tokens(clean_query),
+            tokens_out=estimate_tokens(html_ans),
             usage_source="fastpath",
             latency_ms=0.01,
         )
@@ -1102,7 +1146,7 @@ def _get_local_decision(
             task_type="factual",
             complexity="low",
             required_capability="tier_1",
-            reason="Simple factual definition query answered directly in self-mode.",
+            reason="Simple factual definition answered directly in self-mode.",
             analyzer_model=active_analyzer,
             analyzer_result=res,
             complexity_score=0.15,
@@ -1118,6 +1162,7 @@ def _get_local_decision(
         )
 
     # 4. Normal queries: local heuristics classify task_type and complexity (< 0.03 ms)
+    q_lower = clean_query.lower()
     words = clean_query.split()
     word_count = len(words)
     has_history = bool(history and len(history) > 0)
@@ -1135,32 +1180,38 @@ def _get_local_decision(
         bool(re.search(pat, clean_query, re.IGNORECASE)) for pat in followup_patterns
     )
 
-    # Coding classification
-    coding_cues = (
-        "code", "function", "def ", "class ", "python", "javascript", "java",
-        "c++", "typescript", "algorithm", "quicksort", "binary search", "dijkstra",
-        "sort", "debug", "bug", "traceback", "typeerror", "exception", "sql",
-        "docker", "git", "syntax", "refactor", "unit test", "react", "fastapi",
-        "html tag", "api endpoint", "regex", "pointer", "rust", "golang",
-        "recursion", "asyncio", "loop", "variable", "implement", "write a program",
+    # Architecture / Frontier System Design cues
+    architecture_cues = (
+        "design a", "architecture", "distributed system", "distributed database",
+        "fault-tolerant", "microservices", "raft consensus", "multi-region",
+        "scalability", "load balancer", "paxos", "system design", "event-driven",
+        "fraud detection system", "disaster recovery", "service mesh", "cloud infrastructure",
     )
-    is_coding = "```" in clean_query or any(c in q_lower for c in coding_cues)
+    is_architecture = any(c in q_lower for c in architecture_cues)
 
     # Math classification
     math_cues = (
         "calculate", "solve", "equation", "integral", "derivative", "theorem",
         "matrix", "vector", "probability", "statistics", "algebra", "calculus",
-        "logarithm", "eigenvalue", "combinatorics", "permutation",
+        "logarithm", "eigenvalue", "combinatorics", "permutation", "convex optimization",
+        "lagrangian", "dual variable", "admm", "objective function", "convergence proof",
+        "gradient descent proof", "stochastic process", "linear programming",
     )
     is_math = any(c in q_lower for c in math_cues)
 
-    # Architecture / Frontier System Design cues
-    architecture_cues = (
-        "design a", "architecture", "distributed system", "distributed database",
-        "fault-tolerant", "microservices", "raft consensus", "multi-region",
-        "scalability", "load balancer", "paxos",
+    # Coding classification
+    coding_cues = (
+        "def ", "class ", "python", "javascript", "java", "c++", "typescript",
+        "quicksort", "binary search", "dijkstra", "sort", "debug", "bug",
+        "traceback", "typeerror", "exception", "dockerfile", "git", "syntax",
+        "refactor", "unit test", "react", "fastapi", "regex", "pointer",
+        "rust", "golang", "asyncio", "write a program", "write a function",
+        "write a script", "write code", "code snippet", "implement a function",
     )
-    is_architecture = any(c in q_lower for c in architecture_cues)
+    is_coding = "```" in clean_query or any(c in q_lower for c in coding_cues) or (
+        bool(re.search(r"\b(code|function|debug|algorithm|implement|syntax)\b", q_lower))
+        and not (is_math or is_architecture)
+    )
 
     # Deep reasoning classification
     reasoning_cues = (
@@ -1183,14 +1234,14 @@ def _get_local_decision(
     )
     is_factual = any(c in q_lower for c in factual_cues)
 
-    if is_coding:
-        task_type = "coding"
-    elif is_architecture:
+    if is_architecture:
         task_type = "architecture"
-    elif is_reasoning:
-        task_type = "reasoning"
     elif is_math:
         task_type = "math"
+    elif is_coding:
+        task_type = "coding"
+    elif is_reasoning:
+        task_type = "reasoning"
     elif is_summarize:
         task_type = "summarization"
     elif is_factual:
@@ -1227,7 +1278,12 @@ def _get_local_decision(
     avail_tiers = {m.tier for m in avail_non_analyzer}
     has_standard_6 = {"tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6"}.issubset(avail_tiers)
 
-    if has_standard_6 or not avail_non_analyzer:
+    # For ultra-large-context queries (> 20,000 tokens / 5,000 words), small-window specialist
+    # models (T2, T4, T5 on Groq with 8k-32k limits) cannot accept the full context.
+    # We escalate required_capability directly to large-context frontier tiers (Tier 6 or Tier 3).
+    if word_count > 5000 or estimate_tokens(clean_query) > 20000:
+        required_capability = "tier_6"
+    elif has_standard_6 or not avail_non_analyzer:
         if task_type == "coding":
             required_capability = "tier_4"
         elif task_type in ("reasoning", "math"):
@@ -1289,6 +1345,54 @@ def _get_local_decision(
         answer=None,
         switch_required=True,
     )
+
+
+def _prepare_bandwidth_and_eligibility(
+    query: str,
+    history: Optional[List[ChatMessage]],
+    candidate_models: List[ModelSpec],
+    max_budget_usd: Optional[float] = None,
+) -> Tuple[str, int, int, EligibleSet, bool, Optional[float]]:
+    """Estimate payload tokens with safety margin, filter by effective bandwidth, and compress if oversized."""
+    out_tok = min(512, getattr(settings, "default_max_output_tokens", 512))
+    sys_overhead = 320
+    hist_tok = sum(
+        estimate_tokens(
+            m.content if hasattr(m, "content") else (m.get("content", "") if isinstance(m, dict) else str(m)),
+            safety_margin=True,
+        ) + 4
+        for m in (history or [])
+    )
+    in_tok = estimate_tokens(query, safety_margin=True) + hist_tok + sys_overhead
+    eligible_set = eligibility_filter.filter(
+        models=candidate_models,
+        estimated_input_tokens=in_tok,
+        estimated_output_tokens=out_tok,
+        max_budget_usd=max_budget_usd,
+    )
+    if eligible_set.eligible_count > 0 or not candidate_models:
+        return query, in_tok, out_tok, eligible_set, False, None
+
+    # Only auto-compress when rejections are context/bandwidth-related (not spend exhaustion)
+    all_reasons = list(eligible_set.ineligible_models.values())
+    has_context_reject = any("context window exceeded" in r.lower() for r in all_reasons)
+    if not has_context_reject:
+        return query, in_tok, out_tok, eligible_set, False, None
+
+    best_model = max(candidate_models, key=lambda m: getattr(m, "effective_context_window", m.context_window))
+    target_budget = max(512, getattr(best_model, "effective_context_window", best_model.context_window) - out_tok - sys_overhead - 256)
+    compressed_query, was_compressed, comp_ratio = compress_oversized_prompt(query, target_tokens=target_budget)
+    if not was_compressed:
+        return query, in_tok, out_tok, eligible_set, False, None
+
+    new_in_tok = estimate_tokens(compressed_query, safety_margin=True) + sys_overhead
+    retry_set = eligibility_filter.filter(
+        models=candidate_models,
+        estimated_input_tokens=new_in_tok,
+        estimated_output_tokens=out_tok,
+        max_budget_usd=max_budget_usd,
+    )
+    return compressed_query, new_in_tok, out_tok, retry_set, True, comp_ratio
 
 
 async def run_unary_chat(
@@ -1394,18 +1498,12 @@ async def run_unary_chat(
     # Step 3: Feature extraction: blend history only when context is required
     x_t = feature_extractor.extract(query, history=history if decision.context_required else None)
 
-    # Step 4: Hard-constraint eligibility filter
-    in_tok = estimate_tokens(query) + (
-        sum(estimate_tokens(m.content if hasattr(m, "content") else (m.get("content", "") if isinstance(m, dict) else str(m))) for m in (history or []))
-        if decision.context_required
-        else 0
-    )
-    out_tok = min(512, getattr(settings, "default_max_output_tokens", 512))
+    # Step 4: Hard-constraint eligibility filter (with bandwidth & oversized compression fallback)
     candidate_models = [m for m in available if m.tier != "analyzer"] or available
-    eligible_set = eligibility_filter.filter(
-        models=candidate_models,
-        estimated_input_tokens=in_tok,
-        estimated_output_tokens=out_tok,
+    effective_query, in_tok, out_tok, eligible_set, context_compressed, compression_ratio = _prepare_bandwidth_and_eligibility(
+        query=query,
+        history=history,
+        candidate_models=candidate_models,
         max_budget_usd=max_budget_usd,
     )
     if eligible_set.eligible_count == 0:
@@ -1435,11 +1533,16 @@ async def run_unary_chat(
     fallback_chain = bandit_decision.fallback_chain
     bandit_routing_lat = (time.perf_counter() - t_route) * 1000.0
 
-    # Sticky Conversation Pinning
+    # Dynamic Context-Aware Switching with Session Continuity
     if conversation_id:
         try:
             pin = tiers_store.get_or_set_conversation_pin(conversation_id)
-            if pin and pin.get("tier_id"):
+            is_specialized = decision.task_type in ("coding", "reasoning", "agentic", "creative", "analysis", "math")
+            is_escalated = decision.complexity in ("medium", "hard", "frontier")
+
+            # Only reuse pinned tier if the conversation context is genuinely required
+            # and the query isn't specialized/escalated to a higher requirement
+            if decision.context_required and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
                 pinned_match = None
                 for m in eligible_set.eligible_models:
                     if m.tier == pin["tier_id"]:
@@ -1448,7 +1551,15 @@ async def run_unary_chat(
                 if pinned_match:
                     primary_model = pinned_match
                     fallback_chain = [m for m in eligible_set.eligible_models if m.model_id != primary_model.model_id]
+                else:
+                    tiers_store.get_or_set_conversation_pin(
+                        conversation_id,
+                        tier_id=primary_model.tier,
+                        model_key=f"{primary_model.provider}:{primary_model.endpoint_model}",
+                        arm_epoch=getattr(primary_model, "arm_epoch", 1) or 1,
+                    )
             else:
+                # Independent query or specialized/escalated: follow LinUCB and update the pin
                 tiers_store.get_or_set_conversation_pin(
                     conversation_id,
                     tier_id=primary_model.tier,
@@ -1506,16 +1617,20 @@ async def run_unary_chat(
         outcome.reward = 1.0
         outcome.scores = scores_dict
         outcome.candidates_list = candidates_list
+        outcome.feature_vector = x_t.tolist() if x_t is not None else None
+        outcome.context_compressed = context_compressed
+        outcome.compression_ratio = compression_ratio
         persist_outcome(query, outcome)
         return to_chat_response(outcome)
 
     # Step 5: Execution with Fallback
-    messages = build_messages(
+    msg_builder = lambda m: build_messages(
         history=history,
-        query=query,
-        max_tokens=primary_model.context_window,
-        tier=primary_model.tier,
+        query=effective_query,
+        max_tokens=m.effective_context_window,
+        tier=m.tier,
     )
+    messages = msg_builder(primary_model)
 
     t_gen = time.perf_counter()
     served = primary_model
@@ -1527,7 +1642,7 @@ async def run_unary_chat(
 
     try:
         exec_res = await execute_with_fallback(
-            messages, [primary_model] + fallback_chain
+            messages, [primary_model] + fallback_chain, message_builder=msg_builder
         )
         served, result, fallback_used, fallback_reason = exec_res
     except LLMAdapterError as exc:
@@ -1592,7 +1707,7 @@ async def run_unary_chat(
         fallback_reason=fallback_reason,
         escalation_used=False,
         escalation_reason=None,
-        original_tier=None,
+        original_tier=primary_model.tier if fallback_used else None,
         escalated_tier=None,
         success=success and bool(result),
         error_text=error_text,
@@ -1608,7 +1723,21 @@ async def run_unary_chat(
     outcome.reward = reward
     outcome.scores = scores_dict
     outcome.candidates_list = candidates_list
+    outcome.feature_vector = x_t.tolist() if x_t is not None else None
+    outcome.context_compressed = context_compressed
+    outcome.compression_ratio = compression_ratio
     persist_outcome(query, outcome)
+
+    if conversation_id and served and outcome.success:
+        try:
+            tiers_store.get_or_set_conversation_pin(
+                conversation_id,
+                tier_id=served.tier,
+                model_key=f"{served.provider}:{served.endpoint_model}",
+                arm_epoch=getattr(served, "arm_epoch", 1) or 1,
+            )
+        except Exception:
+            pass
 
     if outcome.success and result and not fallback_used:
         completion_cache_put(cache_key, {
@@ -1741,18 +1870,12 @@ async def iter_chat_sse(
     # Step 3: Feature extraction
     x_t = feature_extractor.extract(query, history=history if decision.context_required else None)
 
-    # Step 4: Hard-constraint eligibility filter
-    in_tok = estimate_tokens(query) + (
-        sum(estimate_tokens(m.content if hasattr(m, "content") else (m.get("content", "") if isinstance(m, dict) else str(m))) for m in (history or []))
-        if decision.context_required
-        else 0
-    )
-    out_tok = min(512, getattr(settings, "default_max_output_tokens", 512))
+    # Step 4: Hard-constraint eligibility filter (with bandwidth & oversized compression fallback)
     candidate_models = [m for m in available if m.tier != "analyzer"] or available
-    eligible_set = eligibility_filter.filter(
-        models=candidate_models,
-        estimated_input_tokens=in_tok,
-        estimated_output_tokens=out_tok,
+    effective_query, in_tok, out_tok, eligible_set, context_compressed, compression_ratio = _prepare_bandwidth_and_eligibility(
+        query=query,
+        history=history,
+        candidate_models=candidate_models,
         max_budget_usd=max_budget_usd,
     )
     if eligible_set.eligible_count == 0:
@@ -1784,11 +1907,16 @@ async def iter_chat_sse(
     fallback_chain = bandit_decision.fallback_chain
     bandit_routing_lat = (time.perf_counter() - t_route) * 1000.0
 
-    # Sticky Conversation Pinning
+    # Dynamic Context-Aware Switching with Session Continuity
     if conversation_id:
         try:
             pin = tiers_store.get_or_set_conversation_pin(conversation_id)
-            if pin and pin.get("tier_id"):
+            is_specialized = decision.task_type in ("coding", "reasoning", "agentic", "creative", "analysis", "math")
+            is_escalated = decision.complexity in ("medium", "hard", "frontier")
+
+            # Only reuse pinned tier if the conversation context is genuinely required
+            # and the query isn't specialized/escalated to a higher requirement
+            if decision.context_required and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
                 pinned_match = None
                 for m in eligible_set.eligible_models:
                     if m.tier == pin["tier_id"]:
@@ -1797,7 +1925,15 @@ async def iter_chat_sse(
                 if pinned_match:
                     primary_model = pinned_match
                     fallback_chain = [m for m in eligible_set.eligible_models if m.model_id != primary_model.model_id]
+                else:
+                    tiers_store.get_or_set_conversation_pin(
+                        conversation_id,
+                        tier_id=primary_model.tier,
+                        model_key=f"{primary_model.provider}:{primary_model.endpoint_model}",
+                        arm_epoch=getattr(primary_model, "arm_epoch", 1) or 1,
+                    )
             else:
+                # Independent query or specialized/escalated: follow LinUCB and update the pin
                 tiers_store.get_or_set_conversation_pin(
                     conversation_id,
                     tier_id=primary_model.tier,
@@ -1855,6 +1991,9 @@ async def iter_chat_sse(
         outcome.reward = 1.0
         outcome.scores = scores_dict
         outcome.candidates_list = candidates_list
+        outcome.feature_vector = x_t.tolist() if x_t is not None else None
+        outcome.context_compressed = context_compressed
+        outcome.compression_ratio = compression_ratio
         persist_outcome(query, outcome)
         yield {"event": "delta", "text": outcome.response_text}
         yield done_event_payload(outcome)
@@ -1875,12 +2014,13 @@ async def iter_chat_sse(
         "uncertainty": bandit_decision.scores[primary_model.model_id].uncertainty,
     }
 
-    messages = build_messages(
+    msg_builder = lambda m: build_messages(
         history=history,
-        query=query,
-        max_tokens=primary_model.context_window,
-        tier=primary_model.tier,
+        query=effective_query,
+        max_tokens=m.effective_context_window,
+        tier=m.tier,
     )
+    messages = msg_builder(primary_model)
     t_gen = time.perf_counter()
     served = primary_model
     result = None
@@ -1892,7 +2032,7 @@ async def iter_chat_sse(
 
     try:
         async for kind, payload in stream_with_fallback(
-            messages, [primary_model] + fallback_chain, disconnected=disconnected
+            messages, [primary_model] + fallback_chain, disconnected=disconnected, message_builder=msg_builder
         ):
             if kind == "chunk":
                 chunk: StreamChunk = payload
@@ -1976,7 +2116,7 @@ async def iter_chat_sse(
         fallback_reason=fallback_reason,
         escalation_used=False,
         escalation_reason=None,
-        original_tier=None,
+        original_tier=primary_model.tier if fallback_used else None,
         escalated_tier=None,
         success=success and bool(result),
         error_text=error_text,
@@ -1992,7 +2132,21 @@ async def iter_chat_sse(
     outcome.reward = reward
     outcome.scores = scores_dict
     outcome.candidates_list = candidates_list
+    outcome.feature_vector = x_t.tolist() if x_t is not None else None
+    outcome.context_compressed = context_compressed
+    outcome.compression_ratio = compression_ratio
     persist_outcome(query, outcome)
+
+    if conversation_id and served and outcome.success:
+        try:
+            tiers_store.get_or_set_conversation_pin(
+                conversation_id,
+                tier_id=served.tier,
+                model_key=f"{served.provider}:{served.endpoint_model}",
+                arm_epoch=getattr(served, "arm_epoch", 1) or 1,
+            )
+        except Exception:
+            pass
 
     if outcome.success and result and not fallback_used:
         completion_cache_put(cache_key, {

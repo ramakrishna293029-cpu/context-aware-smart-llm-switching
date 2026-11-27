@@ -42,6 +42,10 @@ def isolate_database():
     app.pipeline.tracker = app.tracker.tracker
     app.analyzer_llm.clear_routing_cache()
     yield
+    try:
+        app.tracker.tracker.stop()
+    except Exception:
+        pass
     # Post-session check: ensure data/metrics.db has no test leakage
     live_db = PROJECT_ROOT / "data" / "metrics.db"
     if live_db.exists():
@@ -60,7 +64,9 @@ def fake_server():
     thread.start()
     yield server
     try:
+        server.shutdown()
         server.server_close()
+        thread.join(timeout=1.0)
     except Exception:
         pass
 

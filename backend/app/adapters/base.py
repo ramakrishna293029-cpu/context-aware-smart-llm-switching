@@ -50,6 +50,10 @@ class InvalidResponseError(LLMAdapterError):
     """Provider response body was corrupted or could not be parsed."""
 
 
+class ContextLengthExceededError(LLMAdapterError):
+    """HTTP 413 or 400: Input prompt/context exceeded model window or TPM bandwidth."""
+
+
 # ---------------------------------------------------------------------------
 # Data Transfer Objects
 # ---------------------------------------------------------------------------

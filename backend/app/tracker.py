@@ -1,5 +1,6 @@
 """Performance Tracker: SQLite persistence for requests, telemetry, and metrics."""
 
+import atexit
 from collections import OrderedDict
 from datetime import datetime, timezone
 import json
@@ -8,7 +9,7 @@ import queue
 import sqlite3
 import threading
 import time
-from typing import Dict, List, Optional
+from typing import Any, Dict, List, Optional, Union
 
 from .config import settings
 from .schemas import HistoryRow
@@ -60,7 +61,8 @@ CREATE TABLE IF NOT EXISTS requests (
     feedback INTEGER,
     candidates_json TEXT,
     selected_model_id TEXT,
-    arm_epoch INTEGER DEFAULT 1
+    arm_epoch INTEGER DEFAULT 1,
+    feature_vector TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_requests_time ON requests(timestamp);
 CREATE INDEX IF NOT EXISTS idx_requests_model ON requests(selected_model);
@@ -201,6 +203,10 @@ class Tracker:
         self._budget_cache: Optional[dict] = None
         self._budget_cache_at: float = 0.0
         self._budget_cache_ttl: float = 15.0
+        # In-memory feedback modifiers cache (15s TTL)
+        self._feedback_cache: Optional[Dict[str, float]] = None
+        self._feedback_cache_at: float = 0.0
+        self._feedback_cache_ttl: float = 15.0
         # EWMA latency profile: model_id -> (ewma_latency_ms, sample_count).
         self._ewma: Dict[str, tuple] = {}
         self._ewma_alpha: float = 0.3
@@ -225,20 +231,38 @@ class Tracker:
             target=self._queue_worker, daemon=True, name="TrackerWriteWorker"
         )
         self._worker_thread.start()
+        atexit.register(self.stop)
+
+    def stop(self, timeout: float = 1.0) -> None:
+        """Gracefully stop background worker thread."""
+        self._stop_event.set()
+        try:
+            self._write_queue.put_nowait(None)
+        except Exception:
+            pass
+        if hasattr(self, "_worker_thread") and self._worker_thread.is_alive():
+            self._worker_thread.join(timeout=timeout)
 
     def _queue_worker(self) -> None:
         while not self._stop_event.is_set():
             batch = []
             try:
                 item = self._write_queue.get(timeout=0.5)
+                if item is None:
+                    break
                 batch.append(item)
                 while len(batch) < 50:
                     try:
-                        batch.append(self._write_queue.get_nowait())
+                        nxt = self._write_queue.get_nowait()
+                        if nxt is None:
+                            break
+                        batch.append(nxt)
                     except queue.Empty:
                         break
-            except queue.Empty:
+            except (queue.Empty, OSError):
                 continue
+            except Exception:
+                break
 
             if batch:
                 try:
@@ -264,8 +288,8 @@ class Tracker:
                     estimated_cost, baseline_cost, savings_usd, savings_percent, success,
                     error, fallback_used, fallback_reason, escalation_used, escalation_reason,
                     original_tier, escalated_tier, required_capability,
-                    strategy, candidates_json, selected_model_id, arm_epoch
-                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+                    strategy, candidates_json, selected_model_id, arm_epoch, feature_vector
+                ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
             """
             rows = [item["row_tuple"] for item in batch]
             conn.executemany(insert_sql, rows)
@@ -424,6 +448,7 @@ class Tracker:
                 "candidates_json": "TEXT",
                 "selected_model_id": "TEXT",
                 "arm_epoch": "INTEGER DEFAULT 1",
+                "feature_vector": "TEXT",
             }
             for col, col_def in required_cols.items():
                 if col not in existing_cols:
@@ -503,6 +528,7 @@ class Tracker:
         total_cost_usd: Optional[float] = None,
         selected_model_id: Optional[str] = None,
         arm_epoch: int = 1,
+        feature_vector: Optional[Union[str, List[float]]] = None,
     ) -> int:
         eff_analyzer_cost = analyzer_cost_usd if analyzer_cost_usd is not None else analyzer_cost
         eff_estimated_cost = estimated_cost
@@ -538,6 +564,10 @@ class Tracker:
         day_key = time.strftime("%Y-%m-%d", time.localtime(now_ts))
         spend_val = (eff_estimated_cost or 0.0) + (eff_analyzer_cost or 0.0)
         eff_selected_model_id = selected_model_id if selected_model_id is not None else selected_model
+        if feature_vector is not None:
+            eff_feature_vector = feature_vector if isinstance(feature_vector, str) else json.dumps(feature_vector)
+        else:
+            eff_feature_vector = None
 
         row_tuple = (
             allocated_id, now_ts, query, task_type, complexity, complexity_score,
@@ -549,7 +579,7 @@ class Tracker:
             eff_estimated_cost, baseline_cost, savings_usd, savings_percent, int(success),
             error, int(fallback_used), fallback_reason, int(escalation_used), escalation_reason,
             original_tier, escalated_tier, required_capability,
-            strategy, candidates_json, eff_selected_model_id, arm_epoch,
+            strategy, candidates_json, eff_selected_model_id, arm_epoch, eff_feature_vector,
         )
 
         item = {
@@ -606,6 +636,7 @@ class Tracker:
                 "feedback": None,
                 "selected_model_id": eff_selected_model_id,
                 "arm_epoch": arm_epoch,
+                "feature_vector": eff_feature_vector,
             }
             while len(self._recent_buffer) > 200:
                 self._recent_buffer.popitem(last=False)
@@ -625,33 +656,43 @@ class Tracker:
         with self._recent_buffer_lock:
             if request_id in self._recent_buffer:
                 self._recent_buffer[request_id]["feedback"] = rating
+        self._feedback_cache = None
         self._invalidate_stats_cache()
         return cur.rowcount > 0
 
     def get_feedback_modifiers(self) -> Dict[str, float]:
-        """Calculates dynamic reliability multipliers per model from user ratings."""
+        """Calculates dynamic reliability multipliers per model from user ratings (cached with 15s TTL)."""
+        now = time.time()
+        if self._feedback_cache is not None and (now - self._feedback_cache_at) < self._feedback_cache_ttl:
+            return self._feedback_cache
         try:
-            self.flush_sync()
             with self._lock, self._connect() as conn:
                 rows = conn.execute(
                     """
-                    SELECT selected_model,
+                    SELECT selected_model, selected_model_id,
                            SUM(CASE WHEN feedback = 1 THEN 1 ELSE 0 END) as positive,
                            SUM(CASE WHEN feedback = -1 THEN 1 ELSE 0 END) as negative
                     FROM requests
                     WHERE feedback IS NOT NULL AND feedback != 0
-                    GROUP BY selected_model
+                    GROUP BY selected_model, selected_model_id
                     """
                 ).fetchall()
             modifiers = {}
             for r in rows:
-                m_id = r["selected_model"]
+                m_ep = r["selected_model"]
+                m_id = r["selected_model_id"] if "selected_model_id" in r.keys() else None
                 pos = r["positive"] or 0
                 neg = r["negative"] or 0
                 total = pos + neg
                 if total >= 2:
                     ratio = (pos - neg) / total
-                    modifiers[m_id] = round(1.0 + 0.15 * ratio, 3)
+                    mult = round(1.0 + 0.15 * ratio, 3)
+                    if m_ep:
+                        modifiers[m_ep] = mult
+                    if m_id:
+                        modifiers[m_id] = mult
+            self._feedback_cache = modifiers
+            self._feedback_cache_at = now
             return modifiers
         except Exception:
             return {}
@@ -745,6 +786,13 @@ class Tracker:
                     out["candidates"] = []
             else:
                 out["candidates"] = []
+            if cached.get("feature_vector"):
+                try:
+                    out["feature_vector"] = json.loads(cached["feature_vector"]) if isinstance(cached["feature_vector"], str) else cached["feature_vector"]
+                except Exception:
+                    out["feature_vector"] = None
+            else:
+                out["feature_vector"] = None
             return out
 
         self.flush_sync()
@@ -766,6 +814,14 @@ class Tracker:
                 out["candidates"] = []
         else:
             out["candidates"] = []
+        fv = row["feature_vector"] if "feature_vector" in row.keys() else None
+        if fv:
+            try:
+                out["feature_vector"] = json.loads(fv) if isinstance(fv, str) else fv
+            except Exception:
+                out["feature_vector"] = None
+        else:
+            out["feature_vector"] = None
         return out
 
     def get_request(self, request_id: int) -> Optional[dict]:

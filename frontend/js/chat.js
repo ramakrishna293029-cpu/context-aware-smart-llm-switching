@@ -94,6 +94,24 @@ function buildShiftDividerHtml(prevMeta, currMeta) {
     </div>`;
 }
 
+function _cleanFallbackReason(rawReason) {
+  if (!rawReason) return "Primary provider unavailable";
+  let str = String(rawReason).trim();
+  if (/429|quota|rate\s*limit|resource_exhausted/i.test(str)) {
+    return "Primary provider rate-limited (429) · Fast failover activated";
+  }
+  if (/timeout|timed\s*out/i.test(str)) {
+    return "Primary provider timed out · Resilient failover activated";
+  }
+  if (/401|403|unauthorized|forbidden|invalid.*key/i.test(str)) {
+    return "Primary authentication failed · Failover activated";
+  }
+  str = str.replace(/https?:\/\/[^\s]+/g, "").replace(/^.*Error:\s*/i, "").trim();
+  str = str.replace(/[:\s\-_]+$/, "");
+  if (!str || str.length < 3) return "Primary provider unavailable · Backup active";
+  return `${str} · Failover activated`;
+}
+
 function buildRecoveryBannerHtml(meta) {
   if (AppStore.allowAutoFallback === false) return "";
   const escalated = Boolean(meta.escalation_used || meta.escalated);
@@ -102,11 +120,16 @@ function buildRecoveryBannerHtml(meta) {
 
   const isEsc = escalated;
   const cls = isEsc ? "route-banner route-banner--escalated" : "route-banner route-banner--fallback";
-  const fromT = meta.original_tier ? formatTierBadge(meta.original_tier) : "lower tier";
+  const fromT = meta.original_tier ? formatTierBadge(meta.original_tier) : null;
   const toT = formatTierBadge(meta.escalated_tier || meta.tierKey);
+  const reasonText = isEsc
+    ? (meta.escalation_reason || "higher confidence required")
+    : _cleanFallbackReason(meta.fallback_reason);
   const title = isEsc
-    ? `Automatically stepped up from ${fromT} to ${toT}: ${meta.escalation_reason || "higher confidence required"}`
-    : `Switched to backup provider on ${toT}: ${meta.fallback_reason || "primary provider unavailable"}`;
+    ? `Automatically stepped up from ${fromT || "lower tier"} to ${toT}: ${reasonText}`
+    : (fromT && fromT !== toT
+        ? `Switched from ${fromT} to backup provider on ${toT} (${reasonText})`
+        : `Switched to backup provider on ${toT} (${reasonText})`);
 
   const inspectBtn = meta.request_id
     ? `<button type="button" class="btn-ghost btn-sm" data-action="open-inspector" data-request-id="${escapeHtml(meta.request_id)}">Inspect trace</button>`
@@ -127,7 +150,7 @@ function buildWhyDrawerHtml(meta, isOpen = false) {
   const taskType = meta.analyzer?.task_type || meta.task_type || "general";
   const complexity = meta.analyzer?.complexity || meta.complexity || "medium";
   const conf = meta.bandit_score != null ? `UCB ${Number(meta.bandit_score).toFixed(3)}` : null;
-  const cands = Array.isArray(meta.candidates) ? meta.candidates.slice(0, 3) : [];
+  const cands = Array.isArray(meta.candidates) ? meta.candidates.slice(0, 8) : [];
   const candsChips = cands
     .map((c) => `<span class="badge">${escapeHtml(shortModelName(c.name || c.model_id))} · ${Number(c.total || 0).toFixed(2)}</span>`)
     .join("");
@@ -182,11 +205,11 @@ function buildWhyDrawerHtml(meta, isOpen = false) {
               <span class="why-stage-label">Writing</span>
               <span class="why-stage-val">${escapeHtml(formatLatency(writingMs))}</span>
             </div>
+            ${timingTip}
           </div>
           <div class="why-card-chips">
             ${conf ? `<span class="badge">${escapeHtml(conf)}</span>` : ""}
             ${scoreTip}
-            ${timingTip}
             ${candsChips}
           </div>
           <div class="why-card-footer">
@@ -207,6 +230,12 @@ export function buildAssistantCardElement(msg, { msgIndex = -1, prevMeta = null,
   const shiftHtml = buildShiftDividerHtml(prevMeta, meta);
   const recoveryHtml = buildRecoveryBannerHtml(meta);
   const tierShort = formatTierBadge(meta.tierKey);
+  const origTierShort = meta.original_tier ? formatTierBadge(meta.original_tier) : null;
+  const isFallback = Boolean(meta.fallback_used && origTierShort && origTierShort !== tierShort);
+  const tierDisplay = isFallback ? `${origTierShort} → ${tierShort}` : tierShort;
+  const fallbackBadge = isFallback
+    ? `<span class="badge badge--warning" style="margin-left: 4px; font-size: 0.72rem; padding: 1px 6px;">Fallback</span>`
+    : "";
   const modelShort = shortModelName(meta.selected_model);
   const latencyText = formatLatency(meta.total_latency_ms || meta.latency_ms);
   const costVal = meta.total_cost_usd ?? meta.estimated_cost_usd;
@@ -297,9 +326,10 @@ export function buildAssistantCardElement(msg, { msgIndex = -1, prevMeta = null,
       <div class="assistant-attribution">
         <div class="attribution-left">
           <button type="button" class="attribution-model-btn" data-action="goto-model" data-tier="${escapeHtml(meta.tierKey)}" data-model="${escapeHtml(meta.selected_model)}" title="Inspect model in Models catalog">
-            <span class="tier-pill" data-tier="${escapeHtml(meta.tierKey)}">${escapeHtml(tierShort)}</span>
+            <span class="tier-pill" data-tier="${escapeHtml(meta.tierKey)}">${escapeHtml(tierDisplay)}</span>
             <span>${escapeHtml(modelShort)}</span>
           </button>
+          ${fallbackBadge}
           <span class="attribution-meta">${escapeHtml(latencyText)} &middot; ${escapeHtml(costText)}</span>
           ${savingsHtml}
         </div>
@@ -442,6 +472,11 @@ export function createStreamingPlaceholder(prevMeta = null, { replaceEl = null }
   let reasoningStartMs = null;
   let reasoningElapsedMs = 0;
   let thoughtCollapsedOnAnswer = false;
+  let rafId = null;
+  let timerId = null;
+  let isRenderPending = false;
+  let lastRenderTime = 0;
+  const STREAM_RENDER_INTERVAL_MS = 40; // Throttle to ~25fps during token deluge
 
   return {
     element: container,
@@ -507,14 +542,32 @@ export function createStreamingPlaceholder(prevMeta = null, { replaceEl = null }
           }
         }
       }
-      const body = container.querySelector("[data-stream-body]");
-      if (body) {
-        body.innerHTML = `${formatStreamingMarkdown(rawAnswer)}<span class="streaming-cursor"></span>`;
-        if (/\$|\\\(|\\\[/.test(rawAnswer)) {
-          _renderMathInElement(body);
+
+      // Throttled RAF batching for buttery smooth 60fps streaming without layout thrashing
+      const performRender = () => {
+        isRenderPending = false;
+        rafId = null;
+        timerId = null;
+        lastRenderTime = performance.now();
+        const body = container.querySelector("[data-stream-body]");
+        if (body) {
+          body.innerHTML = `${formatStreamingMarkdown(rawAnswer)}<span class="streaming-cursor"></span>`;
+        }
+        smoothScrollToBottom($("chat-container"), AppStore.isUserScrolledUp);
+      };
+
+      if (!isRenderPending) {
+        const now = performance.now();
+        const elapsed = now - lastRenderTime;
+        isRenderPending = true;
+        if (elapsed >= STREAM_RENDER_INTERVAL_MS) {
+          rafId = requestAnimationFrame(performRender);
+        } else {
+          timerId = setTimeout(() => {
+            rafId = requestAnimationFrame(performRender);
+          }, STREAM_RENDER_INTERVAL_MS - elapsed);
         }
       }
-      smoothScrollToBottom($("chat-container"), AppStore.isUserScrolledUp);
     },
     getAccumulated() {
       return {
@@ -525,12 +578,16 @@ export function createStreamingPlaceholder(prevMeta = null, { replaceEl = null }
       };
     },
     finalize(finalMsg, opts = {}) {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
       const card = buildAssistantCardElement(finalMsg, opts);
       container.replaceWith(card);
       smoothScrollToBottom($("chat-container"), AppStore.isUserScrolledUp);
       return card;
     },
     destroy(restoreEl = null) {
+      if (rafId) cancelAnimationFrame(rafId);
+      if (timerId) clearTimeout(timerId);
       if (restoreEl) container.replaceWith(restoreEl);
       else container.remove();
     },

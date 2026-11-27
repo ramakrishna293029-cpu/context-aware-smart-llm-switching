@@ -329,9 +329,16 @@ async function executeUnaryFallback(payload, signal, callbacks) {
   if (!resp.ok) {
     const errorData = await resp.json().catch(() => ({}));
     const rawDetail = errorData?.detail;
-    const errorMessage = typeof rawDetail === "string"
-      ? rawDetail
-      : (rawDetail?.message || errorData?.message || `Unary fallback HTTP ${resp.status}`);
+    let errorMessage;
+    if (typeof rawDetail === "string") {
+      errorMessage = rawDetail;
+    } else if (Array.isArray(rawDetail)) {
+      errorMessage = rawDetail.map((d) => d.msg || d.message || JSON.stringify(d)).join("; ");
+    } else if (rawDetail && typeof rawDetail === "object") {
+      errorMessage = rawDetail.message || rawDetail.msg || JSON.stringify(rawDetail);
+    } else {
+      errorMessage = errorData?.message || `Unary fallback HTTP ${resp.status}`;
+    }
     const err = new Error(errorMessage);
     err.status = resp.status;
     err.payload = errorData;
@@ -545,11 +552,36 @@ async function executeStreamingChat(
   // If streaming endpoint returned error status or missing readable body, trigger unary fallback
   if (!streamResponse || !streamResponse.ok || !streamResponse.body) {
     let errDetail = `HTTP ${streamResponse?.status || "Unknown"}`;
+    let errJson = null;
     try {
-      const errJson = await streamResponse.json();
-      errDetail = errJson.detail || errJson.message || errDetail;
+      errJson = await streamResponse.json();
+      const raw = errJson?.detail;
+      if (typeof raw === "string") {
+        errDetail = raw;
+      } else if (Array.isArray(raw)) {
+        errDetail = raw.map((d) => d.msg || d.message || JSON.stringify(d)).join("; ");
+      } else if (raw && typeof raw === "object") {
+        errDetail = raw.message || raw.msg || JSON.stringify(raw);
+      } else {
+        errDetail = errJson?.message || errDetail;
+      }
     } catch {
       // Non-JSON error body
+    }
+
+    // 4xx client validation errors (e.g. 422 prompt too long, 400 bad request) are permanent client errors;
+    // do NOT fall back to unary /api/chat because it will fail with the exact same error.
+    if (streamResponse && streamResponse.status >= 400 && streamResponse.status < 500 && streamResponse.status !== 408) {
+      const clientErr = new Error(errDetail);
+      clientErr.status = streamResponse.status;
+      clientErr.payload = errJson;
+      if (typeof activeCallbacks.onPipelineStatus === "function") {
+        activeCallbacks.onPipelineStatus("error", { message: errDetail, status: streamResponse.status });
+      }
+      if (typeof activeCallbacks.onError === "function") {
+        activeCallbacks.onError(errDetail, clientErr);
+      }
+      throw clientErr;
     }
 
     console.warn(`[stream.js] SSE stream unavailable (${errDetail}), attempting unary fallback...`);

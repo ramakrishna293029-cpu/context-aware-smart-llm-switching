@@ -299,9 +299,11 @@ def _compute_candidate_suitability(
     score = q_factor * 1.5 + cost_factor * 1.2 + lat_factor * 0.8
 
     # 1. Low complexity / Routine / Fastpass / Simple Factual / Routine Summary
-    if comp == "low" or t_type in ("greeting", "fastpass", "summarization"):
+    if comp == "low" or t_type in ("greeting", "fastpass", "summarization", "routine"):
         if tier_label in ("tier_1", "tier_2") or "tier_1" in mid or "tier_2" in mid:
             score += 3.5
+        elif tier_label == "tier_3" or "tier_3" in mid:
+            score -= 2.0
         elif tier_label in ("tier_5", "tier_6") or "tier_5" in mid or "tier_6" in mid:
             score -= 3.5
 
@@ -670,7 +672,55 @@ class LinUCBRouter:
             )
 
         selected_model = scored_pairs[0][0]
-        fallback_chain = [model for model, _ in scored_pairs[1:]]
+        remaining = [model for model, _ in scored_pairs[1:]]
+
+        is_heavy_reasoning = (task_type in ("reasoning", "math", "architecture")) or (complexity == "high")
+        is_coding = (task_type == "coding")
+
+        if task_type is None and strategy is None:
+            # Pure bandit routing without task/strategy override preserves strict UCB descending order
+            fallback_chain = remaining
+        elif is_heavy_reasoning:
+            # For heavy reasoning, prioritize high capability / reasoning tiers
+            def heavy_fallback_rank(m: ModelSpec) -> int:
+                t = (m.tier or "").lower()
+                if "tier_5" in t or "tier_10" in t:
+                    return 0
+                if "tier_6" in t or "tier_9" in t:
+                    return 1
+                if "tier_4" in t or "tier_8" in t:
+                    return 2
+                return 3
+            remaining.sort(key=heavy_fallback_rank)
+            fallback_chain = remaining
+        elif is_coding:
+            # For coding, prioritize coding specialist tiers (T4, T7, T8) then high capability
+            def coding_fallback_rank(m: ModelSpec) -> int:
+                t = (m.tier or "").lower()
+                if "tier_4" in t or "tier_7" in t or "tier_8" in t:
+                    return 0
+                if "tier_5" in t or "tier_6" in t:
+                    return 1
+                if "tier_2" in t:
+                    return 2
+                return 3
+            remaining.sort(key=coding_fallback_rank)
+            fallback_chain = remaining
+        else:
+            # Routine, general, qa, conversation: fallback to fast, reliable tiers first (T2, T1, T3)
+            def general_fallback_rank(m: ModelSpec) -> int:
+                t = (m.tier or "").lower()
+                if "tier_2" in t:
+                    return 0
+                if "tier_1" in t:
+                    return 1
+                if "tier_3" in t:
+                    return 2
+                if "tier_4" in t:
+                    return 3
+                return 4
+            remaining.sort(key=general_fallback_rank)
+            fallback_chain = remaining
 
         return BanditDecision(
             selected_model=selected_model,

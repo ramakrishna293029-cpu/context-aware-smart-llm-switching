@@ -11,7 +11,7 @@ class ChatMessage(BaseModel):
 
 
 class ChatRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=20000, description="User prompt")
+    query: str = Field(min_length=1, max_length=10_000_000, description="User prompt")
     history: List[ChatMessage] = Field(default_factory=list, description="Prior conversational turns")
     messages: Optional[List[ChatMessage]] = Field(default=None, description="Alias for history")
     conversation_id: Optional[str] = Field(default=None, description="Client conversation identifier for sticky pinning")
@@ -132,11 +132,13 @@ class ChatResponse(BaseModel):
     reward: Optional[float] = None
     scores: Optional[Dict[str, Any]] = None
     ineligible_models: Optional[Dict[str, str]] = None
+    context_compressed: bool = False
+    compression_ratio: Optional[float] = None
 
 
 # --- Route Preview Schemas ---
 class RoutePreviewRequest(BaseModel):
-    query: str = Field(min_length=1, description="User prompt")
+    query: str = Field(min_length=1, max_length=10_000_000, description="User prompt")
     history: List[ChatMessage] = Field(default_factory=list, description="Prior conversational turns")
     conversation_id: Optional[str] = Field(default=None, description="Conversation session ID")
     deadline_ms: Optional[float] = Field(default=None, description="Latency deadline in ms")
@@ -144,12 +146,13 @@ class RoutePreviewRequest(BaseModel):
     max_budget_usd: Optional[float] = Field(default=None, description="Maximum budget cap in USD")
     estimated_input_tokens: Optional[int] = None
     estimated_output_tokens: Optional[int] = None
+    query_length: Optional[int] = None
     alpha: Optional[float] = None
 
 
 # --- Analyze Only Schemas ---
 class AnalyzeRequest(BaseModel):
-    query: str = Field(min_length=1, max_length=20000)
+    query: str = Field(min_length=1, max_length=10_000_000)
     history: List[ChatMessage] = Field(default_factory=list)
     strategy: str = Field(default="balanced", max_length=32)
 

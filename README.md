@@ -197,12 +197,26 @@ $$b_a \leftarrow b_a + r \mathbf{x}_t$$
 ```text
 Context-Aware-Smart-LLM-Switching/
 │
+├── pyproject.toml                    # Modern Astral UV / PEP 621 Project Definition & Dependencies
+├── uv.lock                           # Deterministic Hermetic Dependency Lockfile (49 pinned packages)
+├── .python-version                   # Pinned Python runtime specification (3.13)
+├── manage_services.py                # Service Manager CLI (start/stop/status/tests/benchmarks/loadtest)
+├── services.ps1                      # Windows PowerShell Convenience Orchestrator Wrapper
+├── run.py                            # Root Application Runner
+├── UV_GUIDE.md                       # Complete UV Command Guide & Modular Service Documentation
+├── README.md                         # Architecture, Mathematical Foundations & Engineering Docs
+├── REPRODUCE.md                      # Experimental Reproduction & Evaluation Protocol
+├── pytest.ini                        # Pytest Test Discovery Configuration
+├── Dockerfile                        # Production Container Deployment Specification
+├── .env.example                      # Reference Environment Configuration Template
+├── .gitignore                        # Git Exclusions
+│
 ├── backend/                          # FastAPI Backend & Multi-Armed Bandit Service
 │   ├── app/                          # Core Application Package
-│   │   ├── main.py                   # FastAPI application & lifecycle routes
+│   │   ├── main.py                   # FastAPI application & API lifecycle routes
 │   │   ├── pipeline.py               # Contextual routing pipeline & fallback executor
 │   │   ├── features.py               # 16-dimensional TF-IDF + TruncatedSVD feature extractor
-│   │   ├── eligibility.py            # MCDA hard eligibility filter
+│   │   ├── eligibility.py            # MCDA hard eligibility & SLA filter
 │   │   ├── linucb.py                 # Disjoint LinUCB contextual bandit algorithm
 │   │   ├── circuit.py                # Multi-tier three-state circuit breakers
 │   │   ├── reward.py                 # Reward calculator, AST validator & quality engine
@@ -210,71 +224,104 @@ Context-Aware-Smart-LLM-Switching/
 │   │   ├── registry.py               # 6-tier model specifications & metadata
 │   │   ├── tracker.py                # SQLite telemetry persistence & budget accounting
 │   │   ├── config.py                 # Global application settings & env variables
-│   │   ├── schemas.py                # Pydantic schemas & telemetry models
-│   │   ├── security.py               # Dynamic credential resolver
+│   │   ├── schemas.py                # Pydantic validation schemas & telemetry models
+│   │   ├── security.py               # Dynamic credential & endpoint resolver
 │   │   └── adapters/                 # LLM Provider Adapters (Gemini, Groq, Mock)
-│   │
-│   ├── tests/                        # Comprehensive Automated Test Suite (308 tests)
-│   │   ├── test_stage2_corrections.py# Regression tests for stage-2 corrections
+│   ├── tests/                        # Backend Unit & Component Test Suite
+│   │   ├── conftest.py               # Pytest fixtures & isolated test harness
 │   │   ├── test_6tiers.py            # 6-tier model mapping & tier resolution tests
 │   │   ├── test_linucb.py            # LinUCB mathematical & update tests
-│   │   ├── test_linucb_e2e.py        # End-to-end bandit routing & cache tests
 │   │   ├── test_eligibility.py       # MCDA filter criteria tests
 │   │   ├── test_features.py          # Feature extraction vector tests
 │   │   ├── test_reward.py            # AST & arithmetic quality scoring tests
 │   │   ├── test_circuit.py           # Circuit breaker state transition tests
 │   │   └── test_api.py               # FastAPI integration & stream endpoint tests
-│   │
-│   ├── requirements.txt              # Backend dependencies
-│   └── run.py                        # Backend launcher script
+│   └── run.py                        # Backend entrypoint runner
 │
 ├── frontend/                         # Modern Glassmorphic SPA Frontend
-│   ├── index.html                    # Single-page application UI
-│   ├── style.css                     # Obsidian theme & responsive layouts
-│   ├── app.js                        # SSE chat streaming, telemetry badges & dashboard
+│   ├── index.html                    # Single-page application UI dashboard
+│   ├── css/                          # Stylesheets (Obsidian glassmorphic design)
+│   ├── js/                           # SSE chat streaming, telemetry badges & state store
 │   └── vendor/                       # Bundled offline assets (KaTeX, Marked, DOMPurify)
 │
-├── data/                             # SQLite Persistence Directory
-│   ├── .gitkeep                      # Git directory placeholder
+├── tests/                            # End-to-End Integration & API Contract Tests
+│   ├── test_api_contract.py          # REST & SSE schema contract validation
+│   ├── test_dynamic_tiers_frontend.py# Frontend dynamic tier synchronization tests
+│   ├── test_failover.py              # Multi-tier fallback and timeout failover tests
+│   └── test_cache_thread_safety.py   # Concurrency and cache thread safety tests
+│
+├── benchmarks/                       # Empirical Evaluation & Routing Baselines
+│   ├── run_3way_benchmark.py         # 3-way baseline benchmark runner (Fixed T6 vs Fixed T1 vs SmartLLM)
+│   ├── run_comparison_benchmark.py   # Latency & Pareto efficiency runner
+│   └── results.json                  # Output metrics & decision logs
+│
+├── experiments/                      # Research Experiments & Datasets
+│   ├── dataset.py                    # Multi-domain synthetic benchmark dataset generator
+│   ├── run_experiments.py            # Academic experiment simulation runner
+│   └── results/                      # Generated figures, tables, and metric summaries
+│
+├── scripts/                          # Operational & Diagnostic Tooling
+│   ├── load_test.py                  # High-concurrency throughput and load tester
+│   ├── profile_pipeline.py           # Microsecond-level 8-stage pipeline profiler
+│   └── audit_query_routing.py        # Intent categorization & routing audit tool
+│
+├── data/                             # Persistent Storage
 │   └── metrics.db                    # Database for requests, bandit arms & telemetry
 │
-├── docs/                             # Academic & Architectural Documentation
-│   ├── PROJECT_OVERVIEW.md           # Executive summary & objectives
-│   ├── ARCHITECTURE.md               # Detailed system design & formulas
-│   ├── INSTALLATION.md               # Step-by-step setup guide
-│   ├── API_DOCUMENTATION.md          # REST & SSE endpoint reference
-│   ├── TESTING.md                    # Test infrastructure & QA guide
-│   └── assets/                       # Architectural diagrams & logos
-│
-├── benchmarks/                       # Empirical Evaluation Suite
-│   ├── run_3way_benchmark.py         # 3-way baseline benchmark runner
-│   ├── run_comparison_benchmark.py   # Latency & Pareto efficiency runner
-│   └── results.json                  # Output metrics & decision log
-│
-├── .env.example                      # Safe sample environment configuration
-├── .gitignore                        # Git exclusion rules
-├── Dockerfile                        # Container deployment specification
-├── pytest.ini                        # Pytest configuration linking backend
-├── requirements.txt                  # Root convenience package manifest
-├── run.py                            # Root convenience launcher
-└── README.md                         # Project overview and university documentation
+└── docs/                             # Project Documentation & Academic Assets
+    ├── paper/                        # Conference research paper, LaTeX sources & figures
+    ├── archive/                      # Historical audit logs & migration records
+    ├── ARCHITECTURE.md               # Detailed system design & formulas
+    ├── API_DOCUMENTATION.md          # REST & SSE endpoint reference
+    └── TESTING.md                    # Test infrastructure & QA guide
 ```
+
+---
+
+## Folder Purpose & Developer Guide: What is Needed
+
+To make collaboration straightforward, every directory in this repository has an explicit, single responsibility:
+
+| Directory | Status | Purpose & Contents |
+|---|---|---|
+| **Root (`/`)** | **Core Entry** | Standard configuration (`pyproject.toml`, `uv.lock`), service runner (`manage_services.py`, `services.ps1`), runner (`run.py`), and documentation. |
+| **`backend/`** | **Core Service** | Production FastAPI application, Disjoint LinUCB bandit, MCDA eligibility filter, circuit breakers, and backend tests. |
+| **`frontend/`** | **Core UI** | Standalone Single-Page Application (SPA) dashboard served automatically by FastAPI at `http://127.0.0.1:8000/`. |
+| **`benchmarks/`** | **Core Tooling** | Rigorous evaluation benchmarks comparing SmartLLM against static Tier 1 and static Tier 6 baselines. |
+| **`experiments/`** | **Research** | Empirical experiments, dataset generation, and paper result reproductions. |
+| **`scripts/`** | **Operations** | Diagnostic profilers, high-concurrency load testing, and routing intent auditing. |
+| **`tests/`** | **Core QA** | End-to-end integration, API contract, and multi-tier concurrency tests. |
+| **`data/`** | **Runtime Data** | SQLite telemetry database (`metrics.db`) and persistent model weights. |
+| **`docs/`** | **Documentation** | Architectural guides, API documentation, research paper (`docs/paper/`), and historical audit records (`docs/archive/`). |
+
+*Note: All redundant legacy folders (`_backup_pre_reorg/`, `scratch/`, `bin/`), LaTeX temporary build debris, and 0-byte databases have been permanently purged.*
 
 ---
 
 ## Installation & Getting Started
 
-### Prerequisites
-- Python 3.10+ (tested on Python 3.11, 3.12, 3.13)
-- Windows, macOS, or Linux
+### 1. Ultra-Fast Setup with UV (Recommended)
 
-### 1. Clone the Repository
-```bash
-git clone https://github.com/ramakrishna293029-cpu/context-aware-smart-llm-switching.git
-cd context-aware-smart-llm-switching
+This repository is optimized for **[uv](https://docs.astral.sh/uv/)**. If you have `uv` installed:
+
+```powershell
+# 1. Install & sync all dependencies (instantly builds .venv from uv.lock)
+uv sync
+
+# 2. Check service status
+./services.ps1 status
+
+# 3. Start the backend service in the background
+./services.ps1 start backend
+
+# 4. View live status
+./services.ps1 status
 ```
 
-### 2. Set Up Virtual Environment
+### 2. Traditional Pip Setup (Alternative)
+
+If you do not have `uv`, standard Python virtual environments are fully supported:
+
 ```bash
 # Windows
 python -m venv .venv

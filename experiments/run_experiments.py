@@ -54,7 +54,7 @@ from app.circuit import ProviderCircuit
 from app.registry import ModelRegistry, ModelSpec, _build_demo_models
 from experiments.dataset import PRIMARY_BENCHMARK_QUERIES, HELDOUT_EVALUATION_QUERIES
 
-RESULTS_DIR = PROJECT_ROOT / "results"
+RESULTS_DIR = Path(__file__).resolve().parent / "results"
 RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 
 

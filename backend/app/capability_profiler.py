@@ -126,12 +126,41 @@ class CapabilityProfile:
         }
 
 
-def suggest_role(capabilities: Dict[str, float]) -> str:
-    """Deterministic suggested role based on the highest-scoring capability dimension."""
+def suggest_role(
+    capabilities: Dict[str, float],
+    model_info: Optional[Dict[str, Any]] = None,
+) -> str:
+    """Deterministic suggested role based on the highest-scoring capability dimension,
+    with intelligent tie-breaking based on model focus/tier rather than defaulting to coding."""
     if not capabilities:
         return "General Task Specialist"
-    top_dim = max(CAPABILITY_DIMENSIONS, key=lambda d: capabilities.get(d, 0.0))
-    return ROLE_MAP.get(top_dim, "General Task Specialist")
+
+    max_val = max(capabilities.values()) if capabilities else 0.0
+    top_dims = [d for d in CAPABILITY_DIMENSIONS if abs(capabilities.get(d, 0.0) - max_val) < 1e-4]
+
+    if len(top_dims) == 1 and max_val > 0.0:
+        return ROLE_MAP.get(top_dims[0], "General Task Specialist")
+
+    if model_info:
+        specialty = str(model_info.get("specialty_focus") or "").lower()
+        if specialty in ROLE_MAP:
+            return ROLE_MAP[specialty]
+
+        name_or_key = f"{model_info.get('tier_id', '')} {model_info.get('endpoint_model', '')} {model_info.get('name', '')}".lower()
+        if "tier_1" in name_or_key or "flash-lite" in name_or_key or "haiku" in name_or_key:
+            return "High-Throughput Routine Specialist"
+        if "tier_4" in name_or_key or "qwen" in name_or_key or "coder" in name_or_key:
+            return "Code Synthesis & Engineering Specialist"
+        if "tier_5" in name_or_key or "120b" in name_or_key or "deepseek-r1" in name_or_key or "reason" in name_or_key:
+            return "Deep Reasoning & Logic Specialist"
+        if "tier_2" in name_or_key or "20b" in name_or_key:
+            return "Fast Reasoning & Logic Specialist"
+        if "tier_6" in name_or_key or "frontier" in name_or_key:
+            return "Systems Architecture & Planning Lead"
+
+    if max_val > 0.0 and top_dims:
+        return ROLE_MAP.get(top_dims[0], "General Task Specialist")
+    return "General Task Specialist"
 
 
 def synthesize_routing_rationale(
@@ -406,7 +435,7 @@ def compute_capability_profiles(
                 count_le = sum(1 for v in all_vals if v <= val)
                 norm_dims[dim] = round(count_le / float(n_models), 4)
 
-        role = suggest_role(norm_dims)
+        role = suggest_role(norm_dims, model_info=m)
         model_key = str(m.get("model_id") or m.get("endpoint_model") or "").strip()
 
         profile = CapabilityProfile(

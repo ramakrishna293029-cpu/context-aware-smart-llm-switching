@@ -41,6 +41,12 @@ class ProviderCircuit:
             is_free = ":free" in s_target
             return s_target, provider, s_target, is_free
 
+        if "-" in s_target and any(s_target.startswith(p + "-") for p in ("groq", "gemini", "openai", "openrouter", "ollama")):
+            parts = s_target.split("-", 1)
+            provider = parts[0]
+            is_free = ":free" in s_target
+            return s_target, provider, s_target, is_free
+
         # Fallback raw model_id string
         is_free = ":free" in s_target
         return s_target, None, None, is_free
@@ -121,12 +127,14 @@ class ProviderCircuit:
                 self._fails[acct_key] += 1
                 return
 
-            # 2. Free model rate limit (429): isolate to free endpoint
-            if is_free and provider and status_code == 429:
+            # 2. Rate limit (429): Trip circuit immediately on first occurrence
+            if status_code == 429:
                 target_key = endpoint_key or model_id
                 self._fails[target_key] += 1
-                if cooldown_s is not None or self._fails[target_key] >= self.fail_threshold:
-                    self._open_until[target_key] = now + effective_cd
+                self._open_until[target_key] = now + effective_cd
+                if endpoint_key and model_id != endpoint_key:
+                    self._fails[model_id] += 1
+                    self._open_until[model_id] = now + effective_cd
                 return
 
             # 3. Standard endpoint or model_id failure

@@ -278,8 +278,15 @@ export async function handleChatSubmission(queryArg = null, strategyArg = null, 
           finalizedData = data;
         }
       },
-      onError(errMsg) {
-        throw new Error(errMsg);
+      onError(errMsg, err) {
+        if (err instanceof Error) {
+          throw err;
+        }
+        const error = new Error(errMsg);
+        if (err && typeof err === "object") {
+          Object.assign(error, err);
+        }
+        throw error;
       },
     });
 

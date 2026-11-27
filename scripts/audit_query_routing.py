@@ -2,6 +2,10 @@ import json
 import urllib.request
 import time
 
+# Bypass proxy for localhost
+opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+urllib.request.install_opener(opener)
+
 queries = [
     ("Greeting / Fastpass", "Hi, how are you today?", "balanced"),
     ("Arithmetic / Simple Factual", "What is 25 * 4?", "balanced"),

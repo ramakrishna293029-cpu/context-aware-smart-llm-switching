@@ -5,9 +5,11 @@
     min-height: 0;
     overflow-y: auto;
     overflow-x: hidden;
-    padding: 20px 20px 28px;
+    padding: 20px 20px 48px;
     position: relative;
     background: var(--bg-app);
+    scroll-padding-top: 16px;
+    scroll-padding-bottom: 48px;
   }
 
   .chat-messages {
@@ -498,6 +500,21 @@
     font-weight: 600;
   }
 
+  .msg-text-body tr:nth-child(even) td {
+    background: var(--bg-card);
+  }
+
+  .msg-text-body tr:hover td {
+    background: var(--bg-hover);
+  }
+
+  .msg-text-body .katex-display {
+    margin: 0.8em 0;
+    overflow-x: auto;
+    overflow-y: hidden;
+    padding: 4px 0;
+  }
+
   /* Streaming Cursor */
   .streaming-cursor {
     display: inline-block;
@@ -806,10 +823,10 @@
   /* Floating Jump to Latest Pill */
   .jump-latest-btn:not(.hidden) {
     position: sticky;
-    bottom: 12px;
-    left: 50%;
-    transform: translateX(-50%);
-    margin: 0 auto;
+    bottom: 16px;
+    float: right;
+    margin-right: 20px;
+    margin-bottom: 8px;
     z-index: var(--z-sticky);
     padding: 7px 14px;
     border-radius: var(--radius-full);

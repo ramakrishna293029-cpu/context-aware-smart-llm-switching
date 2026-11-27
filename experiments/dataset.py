@@ -247,13 +247,13 @@ if __name__ == "__main__":
     verify_zero_leakage()
     
     # Save datasets to results directory
-    out_dir = Path("results")
+    out_dir = Path(__file__).resolve().parent / "results"
     out_dir.mkdir(parents=True, exist_ok=True)
     
     with open(out_dir / "benchmark_dataset.json", "w", encoding="utf-8") as f:
         json.dump(PRIMARY_BENCHMARK_QUERIES, f, indent=2)
-    print(f"Saved {len(PRIMARY_BENCHMARK_QUERIES)} primary queries to results/benchmark_dataset.json")
+    print(f"Saved {len(PRIMARY_BENCHMARK_QUERIES)} primary queries to experiments/results/benchmark_dataset.json")
     
     with open(out_dir / "heldout_dataset.json", "w", encoding="utf-8") as f:
         json.dump(HELDOUT_EVALUATION_QUERIES, f, indent=2)
-    print(f"Saved {len(HELDOUT_EVALUATION_QUERIES)} held-out queries to results/heldout_dataset.json")
+    print(f"Saved {len(HELDOUT_EVALUATION_QUERIES)} held-out queries to experiments/results/heldout_dataset.json")

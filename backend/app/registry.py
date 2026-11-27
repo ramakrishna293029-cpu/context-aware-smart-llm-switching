@@ -116,6 +116,18 @@ class ModelSpec:
     benchmark_confidence: str = "low"
     pareto_status: str = "unranked"
     capability_vector: Optional[Dict[str, float]] = None
+    max_input_tokens: Optional[int] = None
+    tpm_limit: Optional[int] = None
+
+    @property
+    def effective_context_window(self) -> int:
+        """Smallest active bandwidth limit among context_window, max_input_tokens, and tpm_limit."""
+        limits = [self.context_window]
+        if self.max_input_tokens is not None and self.max_input_tokens > 0:
+            limits.append(self.max_input_tokens)
+        if self.tpm_limit is not None and self.tpm_limit > 0:
+            limits.append(self.tpm_limit)
+        return min(limits)
 
     @property
     def available(self) -> bool:

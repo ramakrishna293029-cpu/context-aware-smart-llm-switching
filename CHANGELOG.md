@@ -201,3 +201,20 @@ This changelog records all modifications, experimental fixes, data corrections, 
     - Root repository
     - `C:\Users\rama krishna\OneDrive\Desktop\Stuff\`
     - `C:\Users\rama krishna\Desktop\Stuff\`
+
+
+## [IEEE Paper Revision] - 2026-11-27
+
+### Summary of Changes
+- **Honest Framing (Task A)**: Framed all simulator experiments as "simulation-based evaluation" in the Abstract, Section VI-A, and Conclusion; renamed "independent quality" to "simulated quality score" (explicitly noting it is derived from the same capability matrix); added explicit limitation that simulated savings depend on configured price and latency assumptions.
+- **Live Provider Validation (Task B)**: Executed `experiments/run_live_validation.py` against live Google Gemini and Groq APIs across all 100 Primary Benchmark queries x 3 seeds (42, 43, 44; 1,200 total calls) for `LinUCB-Warm`, `Fixed-T6`, `Static-Rule`, and `Random`. Added Section VI-F and Table VII with exact measured results (`LinUCB-Warm`: 100.0% completion, 0.933 +/- 0.005 structural quality, $0.028386 +/- 0.003615 cost, 1051.6 ms P50 / 15633.1 ms P95; `Fixed-T6`: 37.0% completion due to 186 HTTP 429 and 3 HTTP 503 errors; `Static-Rule`: 53.3% completion due to 135 HTTP 429 errors; `Random`: 87.0% completion).
+- **Honest Reporting & Positioning (Task C)**: Explicitly noted that `Static-Rule` matches `LinUCB-Warm` on simulated cost ($0.017208 vs. $0.016857) with higher simulated quality (0.978 vs. 0.908) and lower P95 latency (533.4 ms vs. 748.3 ms), repositioning `LinUCB-Warm`'s advantage around label-free inference, online adaptation, and circuit-breaker fault tolerance. Reported non-fastpath category cost/savings separately (`Fixed-T6`: $0.046690 vs. `LinUCB-Warm`: $0.017143, 63.28% savings). Stated plainly that `Static-Rule` achieves the highest post-drift reward (0.266) and total reward (35.31) in Table VI. Added standard deviations to Table V (`Cost_Std_USD` and `Quality_Std = Independent_Quality_CI95 * sqrt(10) / 1.96`).
+- **Factual & Internal Consistency Fixes (Task D)**:
+  - Recomputed exact fastpath ablation deltas from `experiments/results/summary_baseline_comparison.csv` (`LinUCB-Warm`: 8.45% cost / 103.2 ms P50; `LinUCB-Cold`: 17.09% / 124.2 ms; `Static-Rule`: 1.20% / 2.2 ms; `Fixed-T6`: 6.88% / 90.5 ms; `LinUCB-Warm Fastpath-OFF` vs `Fixed-T6 Fastpath-OFF`: 63.51% savings).
+  - Corrected Eq. (9) description to match `backend/app/linucb.py`: when `gamma < 1.0`, it executes an explicit O(d^3) `np.linalg.inv` (measured 0.0863 ms mean, 0.1970 ms P99 over 5,000 updates) rather than rank-1 Sherman-Morrison (0.0440 ms mean, 0.1030 ms P99).
+  - Measured `ContextFeatureExtractor.extract` over 10,000 prompts: 0.0330 ms mean, 0.0032 ms P50, 0.0206 ms P95, 0.7299 ms P99.
+  - Updated Table I `gemini-2.5-pro` official pricing ($1.25/$10.00 per 1M tokens) and context window (1,048,576) per `ai.google.dev/pricing`, noting prior catalog configuration used in simulation; moved URLs into References [22], [23].
+  - Added all missing hyperparameters to Table II (`$0.50` per-request cap, `$50.00` daily budget, 2-failure / 30 s circuit breaker, `gamma` set, 8 warm-start pairs, 500-update re-inversion interval).
+  - Fixed Eq. (2) (`max` over `a in E_t`), Table VI lowercase `t`, and softened regret claim.
+- **Novelty & References (Task E)**: Added `MixLLM-Style` simulator baseline (`experiments/run_mixllm_baseline.py`) to Tables III and V; expanded `docs/paper/references.bib` to 23 verified citations.
+- **Figures & Layout (Task F)**: Redrew Fig. 1 and Fig. 2 (a)-(d) at 300 dpi (`experiments/redraw_figures.py`), fixed arrow labels and category ordering, and compiled final PDF to Desktop.
