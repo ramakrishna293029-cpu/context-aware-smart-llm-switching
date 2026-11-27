@@ -185,6 +185,7 @@ function buildWhyDrawerHtml(meta, isOpen = false) {
             <strong>Why ${escapeHtml(shortModelName(meta.selected_model || "this model"))}?</strong>
             <span class="badge">${escapeHtml(taskType)} · ${escapeHtml(complexity)}</span>
             ${autoRole ? `<span class="badge">${escapeHtml(autoRole)}</span>` : ""}
+            ${meta.document_mode ? `<span class="badge">${meta.document_mode === "rag_chunks" ? "Doc Excerpts (RAG)" : "Full Document"}</span>` : ""}
           </div>
           <p class="why-card-reason">${escapeHtml(reason)}</p>
           ${verifiedChips ? `<div class="why-card-chips">${verifiedChips}</div>` : ""}
@@ -232,9 +233,9 @@ export function buildAssistantCardElement(msg, { msgIndex = -1, prevMeta = null,
   const tierShort = formatTierBadge(meta.tierKey);
   const origTierShort = meta.original_tier ? formatTierBadge(meta.original_tier) : null;
   const isFallback = Boolean(meta.fallback_used && origTierShort && origTierShort !== tierShort);
-  const tierDisplay = isFallback ? `${origTierShort} → ${tierShort}` : tierShort;
+  const tierDisplay = isFallback ? `${origTierShort} to ${tierShort}` : tierShort;
   const fallbackBadge = isFallback
-    ? `<span class="badge badge--warning" style="margin-left: 4px; font-size: 0.72rem; padding: 1px 6px;">Fallback</span>`
+    ? `<span class="badge badge--warning badge--compact">Fallback</span>`
     : "";
   const modelShort = shortModelName(meta.selected_model);
   const latencyText = formatLatency(meta.total_latency_ms || meta.latency_ms);
@@ -367,16 +368,27 @@ export function buildAssistantCardElement(msg, { msgIndex = -1, prevMeta = null,
   return wrap;
 }
 
-export function appendUserMessageToUI(text, msgIndex = -1) {
+export function appendUserMessageToUI(text, msgIndex = -1, attachments = []) {
   const list = $("chat-messages");
   if (!list) return null;
   list.querySelector("#welcome-hero")?.remove();
+
+  const docs = Array.isArray(attachments) ? attachments : [];
+  const attHtml = docs.length
+    ? `<div class="msg-attachments-row">${docs.map((d) => {
+        const ext = escapeHtml((d.extension || ".txt").replace(/^\./, "").toUpperCase());
+        const name = escapeHtml(d.filename || "file");
+        const tok = d.token_count ? ` · ${Number(d.token_count).toLocaleString()} tok` : "";
+        return `<span class="msg-attachment-badge">[${ext}] ${name}${escapeHtml(tok)}</span>`;
+      }).join("")}</div>`
+    : "";
 
   const row = document.createElement("div");
   row.className = "msg-row msg-row--user";
   if (msgIndex >= 0) row.dataset.msgIndex = String(msgIndex);
   row.innerHTML = `
     <div class="user-bubble-wrap">
+      ${attHtml}
       <div class="user-bubble">${escapeHtml(text)}</div>
       <div class="user-msg-actions">
         <button type="button" class="msg-action-btn" data-action="edit-branch" data-msg-index="${msgIndex}">Edit &amp; branch</button>
@@ -691,7 +703,7 @@ export function renderActiveSessionMessages(session) {
   msgs.forEach((msg, idx) => {
     if (msg.role === "user") {
       lastUserPrompt = msg.content || "";
-      appendUserMessageToUI(msg.content || "", idx);
+      appendUserMessageToUI(msg.content || "", idx, msg.meta?.attachments || []);
     } else if (msg.role === "assistant") {
       const card = buildAssistantCardElement(msg, {
         msgIndex: idx,

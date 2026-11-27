@@ -190,6 +190,32 @@
     gap: 4px;
   }
 
+  .msg-attachments-row {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 5px;
+  }
+
+  .msg-attachment-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 3px 8px;
+    border-radius: var(--radius-md);
+    border: 1px solid var(--border-subtle);
+    background: var(--bg-card);
+    font-size: 11px;
+    color: var(--text-secondary);
+    font-family: var(--font-mono);
+  }
+
+  .badge--compact {
+    margin-left: 4px;
+    font-size: 0.72rem;
+    padding: 1px 6px;
+  }
+
   .user-bubble {
     padding: 11px 16px;
     border-radius: 16px 16px 4px 16px;

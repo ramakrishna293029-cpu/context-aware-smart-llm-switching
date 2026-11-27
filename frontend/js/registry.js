@@ -58,8 +58,8 @@ export const CANONICAL_FALLBACK_MODELS = [
     quality_score: 0.88,
     reasoning_score: 0.85,
     coding_score: 0.86,
-    input_price_per_1m: 0.150,
-    output_price_per_1m: 0.60,
+    input_price_per_1m: 0.300,
+    output_price_per_1m: 1.50,
     avg_latency_ms: 450,
     max_context_tokens: 1048576,
     best_for: "Long-document synthesis, comparisons, and balanced analysis.",
@@ -100,25 +100,11 @@ export const CANONICAL_FALLBACK_MODELS = [
     quality_score: 0.97,
     reasoning_score: 0.95,
     coding_score: 0.94,
-    input_price_per_1m: 0.300,
-    output_price_per_1m: 1.20,
+    input_price_per_1m: 0.750,
+    output_price_per_1m: 3.75,
     avg_latency_ms: 600,
     max_context_tokens: 1048576,
     best_for: "Frontier precision on subtle edge cases, escalations, and complex instructions.",
-  },
-  {
-    id: "gemini:gemini-3.1-flash-lite",
-    name: "Gemini 3.1 Flash-Lite",
-    provider: "gemini",
-    tier: "tier_1",
-    quality_score: 0.82,
-    reasoning_score: 0.80,
-    coding_score: 0.80,
-    input_price_per_1m: 0.050,
-    output_price_per_1m: 0.20,
-    avg_latency_ms: 250,
-    max_context_tokens: 1000000,
-    best_for: "Ultra-budget lightweight classification and short extractions.",
   },
 ];
 
@@ -431,7 +417,7 @@ export function renderTierStack(tiers) {
               <div class="source-chips">${sourceChipsHtml}</div>
             </div>
           </div>
-          <p class="tier-rationale">${escapeHtml(t.routing_rationale || "Balanced progressive tier routing heuristic.")}</p>
+          <p class="tier-rationale">${escapeHtml(t.routing_rationale || "Balanced progressive tier routing heuristic.")}${t.context_criteria_warning ? ` · ${escapeHtml(t.context_criteria_warning)}` : ""}</p>
           <div class="capability-grid">${capBarsHtml}</div>
         </div>
       </article>`;
@@ -751,14 +737,34 @@ export function setupModelRegistryView() {
         const tierId = opt.getAttribute("data-tier-id");
         const provider = opt.getAttribute("data-provider");
         const endpointModel = opt.getAttribute("data-endpoint-model");
-        try {
-          await assignTierModel(tierId, { provider, endpoint_model: endpointModel });
+        const assignAndRefresh = async (allowSwap = false) => {
+          await assignTierModel(tierId, { provider, endpoint_model: endpointModel, allow_swap: allowSwap });
           const d = await getTiers();
           setTiers(d.tiers || []);
           renderTierStack(d.tiers || []);
-          showToast(`Assigned ${endpointModel} to ${formatTierBadge(tierId)}`, "success");
+          showToast(
+            allowSwap
+              ? `Swapped ${endpointModel} into ${formatTierBadge(tierId)}`
+              : `Assigned ${endpointModel} to ${formatTierBadge(tierId)}`,
+            "success"
+          );
+        };
+        try {
+          await assignAndRefresh(false);
         } catch (err) {
-          showToast(err?.message || "Failed to assign model", "error");
+          if (err?.status === 409) {
+            showToast(err?.message || "Model already assigned to another tier.", "warn", {
+              actionLabel: "Swap tiers",
+              duration: 7500,
+              onAction: () => {
+                assignAndRefresh(true).catch((swapErr) => {
+                  showToast(swapErr?.message || "Swap failed", "error");
+                });
+              },
+            });
+          } else {
+            showToast(err?.message || "Failed to assign model", "error");
+          }
         }
         return;
       }
@@ -823,12 +829,21 @@ export function setupModelRegistryView() {
           if (!combined.length) {
             dropdown.innerHTML = `<div class="model-picker-option text-muted">No models matching "${escapeHtml(query)}"</div>`;
           } else {
-            dropdown.innerHTML = combined.slice(0, 15).map((m, optIdx) => `
+            const activeByModel = new Map();
+            (AppStore.tiers || []).forEach((t) => {
+              if (t?.tier_id && t.tier_id !== tierId && t.endpoint_model) {
+                activeByModel.set(String(t.endpoint_model).toLowerCase(), t.tier_id);
+              }
+            });
+            dropdown.innerHTML = combined.slice(0, 15).map((m, optIdx) => {
+              const inUseTier = activeByModel.get(String(m.endpoint_model || "").toLowerCase());
+              const inUseTag = inUseTier ? ` · In use on ${formatTierBadge(inUseTier)} (swap)` : "";
+              return `
               <div class="model-picker-option" id="opt-${escapeHtml(tierId)}-${optIdx}" role="option" data-tier-id="${escapeHtml(tierId)}" data-provider="${escapeHtml(m.provider)}" data-endpoint-model="${escapeHtml(m.endpoint_model)}">
                 <span class="model-picker-option-name">${escapeHtml(m.name)}</span>
-                <span class="model-picker-option-sub">${escapeHtml(m.provider)} · ${escapeHtml(m.endpoint_model)} ${escapeHtml(m.cost)}</span>
-              </div>
-            `).join("");
+                <span class="model-picker-option-sub">${escapeHtml(m.provider)} · ${escapeHtml(m.endpoint_model)} ${escapeHtml(m.cost)}${escapeHtml(inUseTag)}</span>
+              </div>`;
+            }).join("");
           }
           dropdown.classList.remove("hidden");
           input.setAttribute("aria-expanded", "true");

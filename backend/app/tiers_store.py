@@ -8,11 +8,51 @@ All operations execute against the shared, active SQLite Tracker connection.
 from datetime import datetime, timezone
 import re
 import sys
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Tuple
 
+from . import model_matcher
 from . import tracker as tracker_mod
 
 MAX_TIERS = 24
+
+
+class DuplicateTierModelError(ValueError):
+    """Raised when an active tier attempts to reuse a model already assigned to another tier."""
+
+    def __init__(self, message: str, conflict_tier_id: Optional[str] = None):
+        super().__init__(message)
+        self.conflict_tier_id = conflict_tier_id
+
+
+def _canonical_tier_model_key(provider: str, endpoint_model: str) -> str:
+    """Computes canonical comparison identity so aliased prefixes don't silently duplicate a model."""
+    p = (provider or "").strip().lower()
+    m = (endpoint_model or "").strip().lower()
+    norm = model_matcher.normalize_model_id(endpoint_model)
+    if norm:
+        return f"norm:{norm}"
+    return f"{p}:{m}"
+
+
+def _find_conflicting_tier(
+    conn: Any,
+    provider: str,
+    endpoint_model: str,
+    exclude_tier_id: Optional[str] = None,
+) -> Optional[Dict[str, Any]]:
+    target_key = _canonical_tier_model_key(provider, endpoint_model)
+    exact_pair = ((provider or "").strip().lower(), (endpoint_model or "").strip().lower())
+    rows = conn.execute(
+        "SELECT * FROM tier_definitions WHERE is_enabled = 1 ORDER BY tier_order ASC"
+    ).fetchall()
+    for r in rows:
+        rd = dict(r)
+        if exclude_tier_id and rd["tier_id"] == exclude_tier_id:
+            continue
+        row_pair = ((rd.get("provider") or "").strip().lower(), (rd.get("endpoint_model") or "").strip().lower())
+        if row_pair == exact_pair or _canonical_tier_model_key(*row_pair) == target_key:
+            return rd
+    return None
 
 
 def _get_active_tracker() -> Any:
@@ -111,6 +151,15 @@ def add_tier(
     """Adds a new sequential tier (e.g. tier_7, tier_8) enforcing max_tiers safety limit."""
     tracker = _get_active_tracker()
     with tracker._lock, tracker._connect() as conn:
+        # Enforce strict multi-model uniqueness across all active tiers
+        conflict = _find_conflicting_tier(conn, provider, endpoint_model)
+        if conflict is not None:
+            raise DuplicateTierModelError(
+                f"Model '{provider}:{endpoint_model}' is already assigned to active tier '{conflict['tier_id']}'. "
+                "Each tier must use a distinct model.",
+                conflict_tier_id=conflict["tier_id"],
+            )
+
         # Check current count of tiers
         count_row = conn.execute("SELECT COUNT(*) FROM tier_definitions").fetchone()
         current_count = int(count_row[0]) if count_row else 0
@@ -174,8 +223,9 @@ def assign_model(
     endpoint_model: str,
     fallback_model: Optional[str] = None,
     specialty_focus: Optional[str] = None,
+    allow_swap: bool = False,
 ) -> Dict[str, Any]:
-    """Updates a tier's model assignment, bumping arm_epoch ONLY if (provider, endpoint_model) changed."""
+    """Updates a tier's model assignment, enforcing multi-model uniqueness unless allow_swap=True."""
     tracker = _get_active_tracker()
     with tracker._lock, tracker._connect() as conn:
         existing = conn.execute(
@@ -187,16 +237,44 @@ def assign_model(
         curr_provider = existing["provider"]
         curr_model = existing["endpoint_model"]
         curr_epoch = existing["arm_epoch"]
+        eff_fallback = fallback_model if fallback_model is not None else existing["fallback_model"]
+        eff_focus = specialty_focus if specialty_focus is not None else existing["specialty_focus"]
+        now_iso = datetime.now(timezone.utc).isoformat()
+
+        conflict = _find_conflicting_tier(conn, provider, endpoint_model, exclude_tier_id=tier_id)
+        if conflict is not None:
+            if not allow_swap:
+                raise DuplicateTierModelError(
+                    f"Model '{provider}:{endpoint_model}' is already active on '{conflict['tier_id']}'. "
+                    "Pass allow_swap=true to swap models between tiers cleanly.",
+                    conflict_tier_id=conflict["tier_id"],
+                )
+            # Atomic swap between tier_id and conflicting tier
+            conflict_id = conflict["tier_id"]
+            conflict_epoch = int(conflict.get("arm_epoch") or 1) + 1
+            conn.execute(
+                """
+                UPDATE tier_definitions
+                SET provider = ?, endpoint_model = ?, fallback_model = ?,
+                    specialty_focus = ?, arm_epoch = ?, updated_at = ?
+                WHERE tier_id = ?
+                """,
+                (
+                    curr_provider,
+                    curr_model,
+                    existing["fallback_model"],
+                    existing["specialty_focus"],
+                    conflict_epoch,
+                    now_iso,
+                    conflict_id,
+                ),
+            )
 
         # Increment arm_epoch only if the model identity actually changed
         if (curr_provider, curr_model) != (provider, endpoint_model):
             new_epoch = curr_epoch + 1
         else:
             new_epoch = curr_epoch
-
-        eff_fallback = fallback_model if fallback_model is not None else existing["fallback_model"]
-        eff_focus = specialty_focus if specialty_focus is not None else existing["specialty_focus"]
-        now_iso = datetime.now(timezone.utc).isoformat()
 
         conn.execute(
             """

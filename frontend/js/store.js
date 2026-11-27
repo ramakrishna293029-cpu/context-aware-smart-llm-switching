@@ -27,6 +27,7 @@ const initialState = {
   isUserScrolledUp: false,
   engineOnline: false,
   routePreview: null,
+  attachedDocs: [],
 };
 
 const bus = new EventTarget();

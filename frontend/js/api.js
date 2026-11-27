@@ -192,4 +192,25 @@ export function fetchBenchmarkSources() {
   return requestJson("/api/benchmarks/sources");
 }
 
+export function uploadDocuments(files) {
+  const fd = new FormData();
+  for (const f of Array.from(files || [])) {
+    fd.append("files", f);
+  }
+  return requestJson("/api/documents", {
+    method: "POST",
+    body: fd,
+  });
+}
+
+export function listDocuments() {
+  return requestJson("/api/documents");
+}
+
+export function deleteDocument(docId) {
+  return requestJson(`/api/documents/${encodeURIComponent(docId)}`, {
+    method: "DELETE",
+  });
+}
+
 export { apiFetch };

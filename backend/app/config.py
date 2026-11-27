@@ -209,8 +209,11 @@ class Settings:
     openrouter_fast_model: str = field(
         default_factory=lambda: os.getenv("OPENROUTER_FAST_MODEL", "meta-llama/llama-3.2-3b-instruct").strip()
     )
+    openrouter_fast_general_model: str = field(
+        default_factory=lambda: os.getenv("OPENROUTER_FAST_GENERAL_MODEL", "google/gemma-2-9b-it").strip()
+    )
     openrouter_balanced_model: str = field(
-        default_factory=lambda: os.getenv("OPENROUTER_BALANCED_MODEL", "google/gemma-2-9b-it").strip()
+        default_factory=lambda: os.getenv("OPENROUTER_BALANCED_MODEL", "google/gemma-2-27b-it").strip()
     )
     openrouter_coding_model: str = field(
         default_factory=lambda: os.getenv("OPENROUTER_CODING_MODEL", "qwen/qwen-2.5-coder-32b-instruct").strip()
@@ -259,6 +262,29 @@ class Settings:
     )
     analyzer_max_output_tokens: int = field(
         default_factory=lambda: max(128, _env_int("ANALYZER_MAX_OUTPUT_TOKENS", 1024))
+    )
+
+    # --- Document Upload & Long-Context Routing Limits ---
+    max_upload_file_bytes: int = field(
+        default_factory=lambda: max(1024, _env_int("MAX_UPLOAD_FILE_BYTES", 50 * 1024 * 1024))
+    )
+    max_upload_files_per_request: int = field(
+        default_factory=lambda: max(1, _env_int("MAX_UPLOAD_FILES_PER_REQUEST", 10))
+    )
+    max_pdf_pages: int = field(
+        default_factory=lambda: max(1, _env_int("MAX_PDF_PAGES", 1000))
+    )
+    max_extracted_doc_chars: int = field(
+        default_factory=lambda: max(10000, _env_int("MAX_EXTRACTED_DOC_CHARS", 8_000_000))
+    )
+    document_ttl_seconds: int = field(
+        default_factory=lambda: max(300, _env_int("DOCUMENT_TTL_SECONDS", 7 * 24 * 3600))
+    )
+    long_context_routing_threshold_tokens: int = field(
+        default_factory=lambda: max(1000, _env_int("LONG_CONTEXT_ROUTING_THRESHOLD_TOKENS", 8000))
+    )
+    rag_fallback_threshold_tokens: int = field(
+        default_factory=lambda: max(2000, _env_int("RAG_FALLBACK_THRESHOLD_TOKENS", 64000))
     )
 
     # Feature flags

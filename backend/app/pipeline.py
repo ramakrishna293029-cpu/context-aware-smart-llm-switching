@@ -509,6 +509,7 @@ def _completion_key(
     strategy: str,
     model_ids: str,
     config_signature: Optional[str] = None,
+    document_ids: Optional[List[str]] = None,
 ) -> str:
     h = hashlib.sha1()
     h.update(query.strip().encode("utf-8"))
@@ -523,7 +524,8 @@ def _completion_key(
             val = str(m)
         history_texts.append(str(val) if val is not None else "")
     h.update("\n".join(history_texts).encode("utf-8"))
-    h.update(f"\x00{strategy}\x00{model_ids}\x00{config_signature or ''}".encode("utf-8"))
+    docs_sig = ",".join(sorted(str(d) for d in (document_ids or []) if d))
+    h.update(f"\x00{strategy}\x00{model_ids}\x00{config_signature or ''}\x00{docs_sig}".encode("utf-8"))
     return h.hexdigest()
 
 
@@ -651,6 +653,9 @@ class ChatOutcome:
     feature_vector: Optional[List[float]] = None
     context_compressed: bool = False
     compression_ratio: Optional[float] = None
+    document_mode: Optional[str] = None
+    document_count: int = 0
+    document_tokens: int = 0
 
 
 def _assemble_costs(
@@ -818,6 +823,9 @@ def to_chat_response(outcome: ChatOutcome) -> ChatResponse:
         scores=outcome.scores,
         context_compressed=outcome.context_compressed,
         compression_ratio=outcome.compression_ratio,
+        document_mode=outcome.document_mode,
+        document_count=outcome.document_count,
+        document_tokens=outcome.document_tokens,
     )
 
 
@@ -884,6 +892,9 @@ def done_event_payload(outcome: ChatOutcome) -> dict:
         "verification_latency_ms": round(outcome.verification_lat, 2),
         "context_compressed": outcome.context_compressed,
         "compression_ratio": outcome.compression_ratio,
+        "document_mode": outcome.document_mode,
+        "document_count": outcome.document_count,
+        "document_tokens": outcome.document_tokens,
         "retries": outcome.retries,
         "candidates": candidates_data,
         "bandit_score": outcome.bandit_score,
@@ -1027,6 +1038,8 @@ def _get_local_decision(
     query: str,
     history: Optional[List[ChatMessage]] = None,
     available: Optional[List[ModelSpec]] = None,
+    document_tokens: int = 0,
+    has_documents: bool = False,
 ) -> AnalyzerDecision:
     """Fast local classification helper executing in < 0.05 ms.
 
@@ -1059,107 +1072,109 @@ def _get_local_decision(
             tier="analyzer",
         )
 
-    # 1. Exact arithmetic fastpath (< 0.01 ms)
-    arith_ans = _try_solve_simple_arithmetic(clean_query)
-    if arith_ans:
-        res = LLMResult(
-            content=arith_ans,
-            text=arith_ans,
-            input_tokens=estimate_tokens(clean_query),
-            output_tokens=estimate_tokens(arith_ans),
-            tokens_in=estimate_tokens(clean_query),
-            tokens_out=estimate_tokens(arith_ans),
-            usage_source="fastpath",
-            latency_ms=0.01,
-        )
-        return AnalyzerDecision(
-            task_type="math",
-            complexity="low",
-            required_capability="tier_1",
-            reason="Exact arithmetic computed locally by fast-path gate.",
-            analyzer_model=active_analyzer,
-            analyzer_result=res,
-            complexity_score=0.10,
-            reasoning_required=False,
-            coding_required=False,
-            context_required=False,
-            target_tier="tier_1",
-            target_provider=active_analyzer.provider,
-            target_model=None,
-            answer_mode="self",
-            answer=arith_ans,
-            switch_required=False,
-        )
+    # Fast-paths are disabled whenever external documents are attached (must ground in doc content)
+    if not has_documents:
+        # 1. Exact arithmetic fastpath (< 0.01 ms)
+        arith_ans = _try_solve_simple_arithmetic(clean_query)
+        if arith_ans:
+            res = LLMResult(
+                content=arith_ans,
+                text=arith_ans,
+                input_tokens=estimate_tokens(clean_query),
+                output_tokens=estimate_tokens(arith_ans),
+                tokens_in=estimate_tokens(clean_query),
+                tokens_out=estimate_tokens(arith_ans),
+                usage_source="fastpath",
+                latency_ms=0.01,
+            )
+            return AnalyzerDecision(
+                task_type="math",
+                complexity="low",
+                required_capability="tier_1",
+                reason="Exact arithmetic computed locally by fast-path gate.",
+                analyzer_model=active_analyzer,
+                analyzer_result=res,
+                complexity_score=0.10,
+                reasoning_required=False,
+                coding_required=False,
+                context_required=False,
+                target_tier="tier_1",
+                target_provider=active_analyzer.provider,
+                target_model=None,
+                answer_mode="self",
+                answer=arith_ans,
+                switch_required=False,
+            )
 
-    # 2. Greeting fastpath (< 0.01 ms)
-    is_greet, greet_ans = _check_greeting(clean_query)
-    if is_greet:
-        ans_text = greet_ans or "Hello! How can I help you today?"
-        res = LLMResult(
-            content=ans_text,
-            text=ans_text,
-            input_tokens=estimate_tokens(clean_query),
-            output_tokens=estimate_tokens(ans_text),
-            tokens_in=estimate_tokens(clean_query),
-            tokens_out=estimate_tokens(ans_text),
-            usage_source="fastpath",
-            latency_ms=0.01,
-        )
-        return AnalyzerDecision(
-            task_type="greeting",
-            complexity="low",
-            required_capability="tier_1",
-            reason="Simple greeting answered directly by base model in self-mode.",
-            analyzer_model=active_analyzer,
-            analyzer_result=res,
-            complexity_score=0.08,
-            reasoning_required=False,
-            coding_required=False,
-            context_required=False,
-            target_tier="tier_1",
-            target_provider=active_analyzer.provider,
-            target_model=None,
-            answer_mode="self",
-            answer=ans_text,
-            switch_required=False,
-        )
+        # 2. Greeting fastpath (< 0.01 ms)
+        is_greet, greet_ans = _check_greeting(clean_query)
+        if is_greet:
+            ans_text = greet_ans or "Hello! How can I help you today?"
+            res = LLMResult(
+                content=ans_text,
+                text=ans_text,
+                input_tokens=estimate_tokens(clean_query),
+                output_tokens=estimate_tokens(ans_text),
+                tokens_in=estimate_tokens(clean_query),
+                tokens_out=estimate_tokens(ans_text),
+                usage_source="fastpath",
+                latency_ms=0.01,
+            )
+            return AnalyzerDecision(
+                task_type="greeting",
+                complexity="low",
+                required_capability="tier_1",
+                reason="Simple greeting answered directly by base model in self-mode.",
+                analyzer_model=active_analyzer,
+                analyzer_result=res,
+                complexity_score=0.08,
+                reasoning_required=False,
+                coding_required=False,
+                context_required=False,
+                target_tier="tier_1",
+                target_provider=active_analyzer.provider,
+                target_model=None,
+                answer_mode="self",
+                answer=ans_text,
+                switch_required=False,
+            )
 
-    # 3. Simple definition fastpath (e.g. 'What is HTML?') (< 0.01 ms)
-    q_norm = clean_query.strip().lower().rstrip("?.! ")
-    if q_norm in ("what is html", "define html", "explain html in brief", "what is html markup"):
-        html_ans = (
-            "HTML (HyperText Markup Language) is the standard markup language used to structure "
-            "and display content on the World Wide Web. It describes the structure of web pages "
-            "using elements, tags, attributes, and semantic landmarks."
-        )
-        res = LLMResult(
-            content=html_ans,
-            text=html_ans,
-            input_tokens=estimate_tokens(clean_query),
-            output_tokens=estimate_tokens(html_ans),
-            tokens_in=estimate_tokens(clean_query),
-            tokens_out=estimate_tokens(html_ans),
-            usage_source="fastpath",
-            latency_ms=0.01,
-        )
-        return AnalyzerDecision(
-            task_type="factual",
-            complexity="low",
-            required_capability="tier_1",
-            reason="Simple factual definition answered directly in self-mode.",
-            analyzer_model=active_analyzer,
-            analyzer_result=res,
-            complexity_score=0.15,
-            reasoning_required=False,
-            coding_required=False,
-            context_required=False,
-            target_tier="tier_1",
-            target_provider=active_analyzer.provider,
-            target_model=None,
-            answer_mode="self",
-            answer=html_ans,
-            switch_required=False,
-        )
+        # 3. Simple definition fastpath (e.g. 'What is HTML?') (< 0.01 ms)
+        q_norm = clean_query.strip().lower().rstrip("?.! ")
+        if q_norm in ("what is html", "define html", "explain html in brief", "what is html markup"):
+            html_ans = (
+                "HTML (HyperText Markup Language) is the standard markup language used to structure "
+                "and display content on the World Wide Web. It describes the structure of web pages "
+                "using elements, tags, attributes, and semantic landmarks."
+            )
+            res = LLMResult(
+                content=html_ans,
+                text=html_ans,
+                input_tokens=estimate_tokens(clean_query),
+                output_tokens=estimate_tokens(html_ans),
+                tokens_in=estimate_tokens(clean_query),
+                tokens_out=estimate_tokens(html_ans),
+                usage_source="fastpath",
+                latency_ms=0.01,
+            )
+            return AnalyzerDecision(
+                task_type="factual",
+                complexity="low",
+                required_capability="tier_1",
+                reason="Simple factual definition answered directly in self-mode.",
+                analyzer_model=active_analyzer,
+                analyzer_result=res,
+                complexity_score=0.15,
+                reasoning_required=False,
+                coding_required=False,
+                context_required=False,
+                target_tier="tier_1",
+                target_provider=active_analyzer.provider,
+                target_model=None,
+                answer_mode="self",
+                answer=html_ans,
+                switch_required=False,
+            )
 
     # 4. Normal queries: local heuristics classify task_type and complexity (< 0.03 ms)
     q_lower = clean_query.lower()
@@ -1278,10 +1293,10 @@ def _get_local_decision(
     avail_tiers = {m.tier for m in avail_non_analyzer}
     has_standard_6 = {"tier_1", "tier_2", "tier_3", "tier_4", "tier_5", "tier_6"}.issubset(avail_tiers)
 
-    # For ultra-large-context queries (> 20,000 tokens / 5,000 words), small-window specialist
-    # models (T2, T4, T5 on Groq with 8k-32k limits) cannot accept the full context.
-    # We escalate required_capability directly to large-context frontier tiers (Tier 6 or Tier 3).
-    if word_count > 5000 or estimate_tokens(clean_query) > 20000:
+    # For ultra-large-context queries (> 8,000 tokens / > 20,000 combined with docs), small-window
+    # or low-retention models (e.g. Groq GPT-OSS with 32K RULER cliff) cannot safely process full context.
+    total_payload_est = estimate_tokens(clean_query) + max(0, int(document_tokens))
+    if word_count > 5000 or total_payload_est > 20000:
         required_capability = "tier_6"
     elif has_standard_6 or not avail_non_analyzer:
         if task_type == "coding":
@@ -1353,7 +1368,7 @@ def _prepare_bandwidth_and_eligibility(
     candidate_models: List[ModelSpec],
     max_budget_usd: Optional[float] = None,
 ) -> Tuple[str, int, int, EligibleSet, bool, Optional[float]]:
-    """Estimate payload tokens with safety margin, filter by effective bandwidth, and compress if oversized."""
+    """Estimate payload tokens with safety margin, filter by effective bandwidth, and compress if oversized (6-tuple contract)."""
     out_tok = min(512, getattr(settings, "default_max_output_tokens", 512))
     sys_overhead = 320
     hist_tok = sum(
@@ -1373,19 +1388,18 @@ def _prepare_bandwidth_and_eligibility(
     if eligible_set.eligible_count > 0 or not candidate_models:
         return query, in_tok, out_tok, eligible_set, False, None
 
-    # Only auto-compress when rejections are context/bandwidth-related (not spend exhaustion)
     all_reasons = list(eligible_set.ineligible_models.values())
-    has_context_reject = any("context window exceeded" in r.lower() for r in all_reasons)
+    has_context_reject = any("context" in r.lower() or "tpm" in r.lower() for r in all_reasons)
     if not has_context_reject:
         return query, in_tok, out_tok, eligible_set, False, None
 
     best_model = max(candidate_models, key=lambda m: getattr(m, "effective_context_window", m.context_window))
-    target_budget = max(512, getattr(best_model, "effective_context_window", best_model.context_window) - out_tok - sys_overhead - 256)
+    target_budget = max(512, getattr(best_model, "effective_context_window", best_model.context_window) - out_tok - hist_tok - sys_overhead - 256)
     compressed_query, was_compressed, comp_ratio = compress_oversized_prompt(query, target_tokens=target_budget)
     if not was_compressed:
         return query, in_tok, out_tok, eligible_set, False, None
 
-    new_in_tok = estimate_tokens(compressed_query, safety_margin=True) + sys_overhead
+    new_in_tok = estimate_tokens(compressed_query, safety_margin=True) + hist_tok + sys_overhead
     retry_set = eligibility_filter.filter(
         models=candidate_models,
         estimated_input_tokens=new_in_tok,
@@ -1393,6 +1407,123 @@ def _prepare_bandwidth_and_eligibility(
         max_budget_usd=max_budget_usd,
     )
     return compressed_query, new_in_tok, out_tok, retry_set, True, comp_ratio
+
+
+def _prepare_document_aware_context_and_eligibility(
+    query: str,
+    history: Optional[List[ChatMessage]],
+    candidate_models: List[ModelSpec],
+    max_budget_usd: Optional[float] = None,
+    document_ids: Optional[List[str]] = None,
+) -> Tuple[str, int, int, EligibleSet, bool, Optional[float], Optional[str], int, int]:
+    """Resolve documents (hybrid full-text vs RAG chunks), estimate tokens, and filter by benchmark-safe bandwidth."""
+    from .documents import (
+        DocumentValidationError,
+        document_service,
+        format_full_documents_context,
+        retrieve_relevant_chunks,
+    )
+
+    out_tok = min(512, getattr(settings, "default_max_output_tokens", 512))
+    sys_overhead = 320
+    hist_tok = sum(
+        estimate_tokens(
+            m.content if hasattr(m, "content") else (m.get("content", "") if isinstance(m, dict) else str(m)),
+            safety_margin=True,
+        ) + 4
+        for m in (history or [])
+    )
+
+    doc_ids = [str(d).strip() for d in (document_ids or []) if str(d).strip()]
+    doc_records: List[Dict[str, Any]] = []
+    doc_count = 0
+    raw_doc_tokens = 0
+    doc_mode: Optional[str] = None
+    effective_query = query
+
+    if doc_ids:
+        try:
+            doc_records = document_service.get_documents_by_ids(doc_ids, include_text=True)
+        except DocumentValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.message)
+        doc_count = len(doc_records)
+        raw_doc_tokens = sum(int(d.get("token_count") or 0) for d in doc_records)
+        max_safe_win = max(
+            (getattr(m, "benchmark_safe_context_window", getattr(m, "effective_context_window", m.context_window)) for m in candidate_models),
+            default=32768,
+        )
+        q_tok = estimate_tokens(query, safety_margin=True)
+        headroom = max_safe_win - out_tok - hist_tok - q_tok - sys_overhead - 256
+        if raw_doc_tokens <= settings.rag_fallback_threshold_tokens and raw_doc_tokens <= headroom:
+            doc_block, _ = format_full_documents_context(doc_records)
+            doc_mode = "full_text"
+            effective_query = (
+                f"Attached Reference Document(s) — rely strictly on facts inside <document> tags:\n\n"
+                f"{doc_block}\n\nUser Question:\n{query}"
+            )
+        else:
+            rag_budget = max(1200, min(12000, headroom))
+            doc_block = retrieve_relevant_chunks(doc_records, query=query, token_budget=rag_budget)
+            doc_mode = "rag_chunks"
+            effective_query = (
+                f"Attached Document Excerpts (retrieved top matching sections across {doc_count} file(s)):\n\n"
+                f"{doc_block}\n\nUser Question:\n{query}"
+            )
+
+    in_tok = estimate_tokens(effective_query, safety_margin=True) + hist_tok + sys_overhead
+    eligible_set = eligibility_filter.filter(
+        models=candidate_models,
+        estimated_input_tokens=in_tok,
+        estimated_output_tokens=out_tok,
+        max_budget_usd=max_budget_usd,
+        enforce_long_context_benchmark=True,
+    )
+    if eligible_set.eligible_count > 0 or not candidate_models:
+        return effective_query, in_tok, out_tok, eligible_set, False, None, doc_mode, doc_count, raw_doc_tokens
+
+    # If full_text failed benchmark/TPM checks (e.g. Groq 8K org cap) while docs are attached, degrade to compact RAG chunks
+    if doc_records and doc_mode == "full_text":
+        rag_budget = max(1200, min(4000, 7500 - out_tok - hist_tok - sys_overhead - 256))
+        doc_block = retrieve_relevant_chunks(doc_records, query=query, token_budget=rag_budget)
+        rag_query = (
+            f"Attached Document Excerpts (compacted for provider rate limits):\n\n"
+            f"{doc_block}\n\nUser Question:\n{query}"
+        )
+        rag_in_tok = estimate_tokens(rag_query, safety_margin=True) + hist_tok + sys_overhead
+        rag_set = eligibility_filter.filter(
+            models=candidate_models,
+            estimated_input_tokens=rag_in_tok,
+            estimated_output_tokens=out_tok,
+            max_budget_usd=max_budget_usd,
+            enforce_long_context_benchmark=True,
+        )
+        if rag_set.eligible_count > 0:
+            return rag_query, rag_in_tok, out_tok, rag_set, True, round(rag_in_tok / max(1, in_tok), 3), "rag_chunks", doc_count, raw_doc_tokens
+
+    all_reasons = list(eligible_set.ineligible_models.values())
+    has_context_reject = any("context" in r.lower() or "tpm" in r.lower() for r in all_reasons)
+    if not has_context_reject:
+        return effective_query, in_tok, out_tok, eligible_set, False, None, doc_mode, doc_count, raw_doc_tokens
+
+    best_model = max(
+        candidate_models,
+        key=lambda m: getattr(m, "benchmark_safe_context_window", getattr(m, "effective_context_window", m.context_window)),
+    )
+    best_win = getattr(best_model, "benchmark_safe_context_window", getattr(best_model, "effective_context_window", best_model.context_window))
+    target_budget = max(512, best_win - out_tok - hist_tok - sys_overhead - 256)
+    compressed_query, was_compressed, comp_ratio = compress_oversized_prompt(effective_query, target_tokens=target_budget)
+    if not was_compressed:
+        return effective_query, in_tok, out_tok, eligible_set, False, None, doc_mode, doc_count, raw_doc_tokens
+
+    new_in_tok = estimate_tokens(compressed_query, safety_margin=True) + hist_tok + sys_overhead
+    retry_set = eligibility_filter.filter(
+        models=candidate_models,
+        estimated_input_tokens=new_in_tok,
+        estimated_output_tokens=out_tok,
+        max_budget_usd=max_budget_usd,
+        enforce_long_context_benchmark=True,
+    )
+    return compressed_query, new_in_tok, out_tok, retry_set, True, comp_ratio, doc_mode, doc_count, raw_doc_tokens
 
 
 async def run_unary_chat(
@@ -1404,6 +1535,7 @@ async def run_unary_chat(
     max_budget_usd: Optional[float] = None,
     session_last_model_id: Optional[str] = None,
     conversation_id: Optional[str] = None,
+    document_ids: Optional[List[str]] = None,
 ) -> ChatResponse:
     check_spend_budgets()
     if "FAIL-ANALYZER" in query:
@@ -1411,6 +1543,7 @@ async def run_unary_chat(
     strategy = strategy if strategy in STRATEGIES else "balanced"
     available = reg.available()
     t_start = time.perf_counter()
+    doc_ids = [str(d).strip() for d in (document_ids or []) if str(d).strip()]
 
     config_sig = compute_tier_config_signature(available)
 
@@ -1421,10 +1554,11 @@ async def run_unary_chat(
         strategy,
         ",".join(m.model_id for m in available),
         config_signature=config_sig,
+        document_ids=doc_ids,
     )
     cached = completion_cache_get(cache_key)
     cache_source = "exact_cache"
-    if not cached and not history:
+    if not cached and not history and not doc_ids:
         q_vec = feature_extractor.extract(query)
         cached = semantic_cache_search(
             q_vec,
@@ -1487,24 +1621,30 @@ async def run_unary_chat(
         outcome.uncertainty = cached.get("uncertainty")
         outcome.reward = cached.get("reward")
         outcome.scores = cached.get("scores")
+        outcome.document_mode = cached.get("document_mode")
+        outcome.document_count = int(cached.get("document_count") or 0)
+        outcome.document_tokens = int(cached.get("document_tokens") or 0)
         persist_outcome(query, outcome)
         return to_chat_response(outcome)
 
-    # Step 2: Local classification triage (zero remote LLM latency)
-    decision = _get_local_decision(query, history=history, available=available)
-    analyzer_lat = decision.analyzer_result.latency_ms
-    analyzer_cost = _compute_analyzer_cost(decision)
-
-    # Step 3: Feature extraction: blend history only when context is required
-    x_t = feature_extractor.extract(query, history=history if decision.context_required else None)
-
-    # Step 4: Hard-constraint eligibility filter (with bandwidth & oversized compression fallback)
+    # Step 2: Document resolution & Hard-constraint benchmark-safe eligibility filter
     candidate_models = [m for m in available if m.tier != "analyzer"] or available
-    effective_query, in_tok, out_tok, eligible_set, context_compressed, compression_ratio = _prepare_bandwidth_and_eligibility(
+    (
+        effective_query,
+        in_tok,
+        out_tok,
+        eligible_set,
+        context_compressed,
+        compression_ratio,
+        doc_mode,
+        doc_count,
+        raw_doc_tokens,
+    ) = _prepare_document_aware_context_and_eligibility(
         query=query,
         history=history,
         candidate_models=candidate_models,
         max_budget_usd=max_budget_usd,
+        document_ids=doc_ids,
     )
     if eligible_set.eligible_count == 0:
         reasons = "; ".join(
@@ -1520,7 +1660,21 @@ async def run_unary_chat(
             detail=f"No eligible models available: {reasons}",
         )
 
-    # Step 4: LinUCB Contextual Router (directly routes on eligible models)
+    # Step 3: Local classification triage (zero remote LLM latency)
+    decision = _get_local_decision(
+        query,
+        history=history,
+        available=available,
+        document_tokens=raw_doc_tokens,
+        has_documents=bool(doc_count),
+    )
+    analyzer_lat = decision.analyzer_result.latency_ms
+    analyzer_cost = _compute_analyzer_cost(decision)
+
+    # Step 3b: Feature extraction: blend history only when context is required
+    x_t = feature_extractor.extract(query, history=history if decision.context_required else None)
+
+    # Step 4: LinUCB Contextual Router (directly routes on benchmark-eligible models)
     t_route = time.perf_counter()
     bandit_decision = linucb_router.route(
         x_t,
@@ -1528,6 +1682,7 @@ async def run_unary_chat(
         strategy=strategy,
         task_type=decision.task_type,
         complexity=decision.complexity,
+        estimated_input_tokens=in_tok,
     )
     primary_model = bandit_decision.selected_model
     fallback_chain = bandit_decision.fallback_chain
@@ -1540,13 +1695,14 @@ async def run_unary_chat(
             is_specialized = decision.task_type in ("coding", "reasoning", "agentic", "creative", "analysis", "math")
             is_escalated = decision.complexity in ("medium", "hard", "frontier")
 
-            # Only reuse pinned tier if the conversation context is genuinely required
-            # and the query isn't specialized/escalated to a higher requirement
-            if decision.context_required and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
+            # Only reuse pinned tier if no documents are attached, context is required, and pin fits safe window
+            if decision.context_required and not doc_ids and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
                 pinned_match = None
                 for m in eligible_set.eligible_models:
                     if m.tier == pin["tier_id"]:
-                        pinned_match = m
+                        safe_win = getattr(m, "benchmark_safe_context_window", m.context_window)
+                        if in_tok + out_tok <= safe_win:
+                            pinned_match = m
                         break
                 if pinned_match:
                     primary_model = pinned_match
@@ -1559,7 +1715,6 @@ async def run_unary_chat(
                         arm_epoch=getattr(primary_model, "arm_epoch", 1) or 1,
                     )
             else:
-                # Independent query or specialized/escalated: follow LinUCB and update the pin
                 tiers_store.get_or_set_conversation_pin(
                     conversation_id,
                     tier_id=primary_model.tier,
@@ -1726,6 +1881,9 @@ async def run_unary_chat(
     outcome.feature_vector = x_t.tolist() if x_t is not None else None
     outcome.context_compressed = context_compressed
     outcome.compression_ratio = compression_ratio
+    outcome.document_mode = doc_mode
+    outcome.document_count = doc_count
+    outcome.document_tokens = raw_doc_tokens
     persist_outcome(query, outcome)
 
     if conversation_id and served and outcome.success:
@@ -1754,6 +1912,9 @@ async def run_unary_chat(
             "vector": x_t,
             "strategy": strategy,
             "config_signature": config_sig,
+            "document_mode": doc_mode,
+            "document_count": doc_count,
+            "document_tokens": raw_doc_tokens,
         })
     return to_chat_response(outcome)
 
@@ -1768,6 +1929,7 @@ async def iter_chat_sse(
     max_budget_usd: Optional[float] = None,
     session_last_model_id: Optional[str] = None,
     conversation_id: Optional[str] = None,
+    document_ids: Optional[List[str]] = None,
 ) -> AsyncIterator[dict]:
     """Yield typed SSE event dicts for `/api/chat/stream` with LinUCB routing and Closed-Loop Learning."""
     check_spend_budgets()
@@ -1778,6 +1940,7 @@ async def iter_chat_sse(
     strategy = strategy if strategy in STRATEGIES else "balanced"
     available = reg.available()
     t_start = time.perf_counter()
+    doc_ids = [str(d).strip() for d in (document_ids or []) if str(d).strip()]
 
     config_sig = compute_tier_config_signature(available)
 
@@ -1788,10 +1951,11 @@ async def iter_chat_sse(
         strategy,
         ",".join(m.model_id for m in available),
         config_signature=config_sig,
+        document_ids=doc_ids,
     )
     cached = completion_cache_get(cache_key)
     cache_source = "exact_cache"
-    if not cached and not history:
+    if not cached and not history and not doc_ids:
         q_vec = feature_extractor.extract(query)
         cached = semantic_cache_search(
             q_vec,
@@ -1823,7 +1987,7 @@ async def iter_chat_sse(
             reason="Context-Aware Completion Cache Hit",
             answer_mode=cached.get("answer_mode", "switch"),
             analyzer_model=reg.strongest() or (available[0] if available else None),
-            analyzer_result=fake_res,
+            analyzer_result=fake_result if False else fake_res,
         )
         outcome = build_switch_outcome(
             decision=fake_dec,
@@ -1853,31 +2017,37 @@ async def iter_chat_sse(
         outcome.uncertainty = cached.get("uncertainty")
         outcome.reward = cached.get("reward")
         outcome.scores = cached.get("scores")
+        outcome.document_mode = cached.get("document_mode")
+        outcome.document_count = int(cached.get("document_count") or 0)
+        outcome.document_tokens = int(cached.get("document_tokens") or 0)
         persist_outcome(query, outcome)
         yield done_event_payload(outcome)
         return
 
-    # Step 2: Local classification triage (zero remote LLM latency)
-    decision = _get_local_decision(query, history=history, available=available)
-    analyzer_lat = decision.analyzer_result.latency_ms
-    analyzer_cost = _compute_analyzer_cost(decision)
-
-    yield {
-        "event": "analyzer",
-        "info": decision.to_analyzer_info(cost_usd=analyzer_cost).model_dump(),
-    }
-
-    # Step 3: Feature extraction
-    x_t = feature_extractor.extract(query, history=history if decision.context_required else None)
-
-    # Step 4: Hard-constraint eligibility filter (with bandwidth & oversized compression fallback)
+    # Step 2: Document resolution & Hard-constraint benchmark-safe eligibility filter
     candidate_models = [m for m in available if m.tier != "analyzer"] or available
-    effective_query, in_tok, out_tok, eligible_set, context_compressed, compression_ratio = _prepare_bandwidth_and_eligibility(
-        query=query,
-        history=history,
-        candidate_models=candidate_models,
-        max_budget_usd=max_budget_usd,
-    )
+    try:
+        (
+            effective_query,
+            in_tok,
+            out_tok,
+            eligible_set,
+            context_compressed,
+            compression_ratio,
+            doc_mode,
+            doc_count,
+            raw_doc_tokens,
+        ) = _prepare_document_aware_context_and_eligibility(
+            query=query,
+            history=history,
+            candidate_models=candidate_models,
+            max_budget_usd=max_budget_usd,
+            document_ids=doc_ids,
+        )
+    except HTTPException as exc:
+        yield {"event": "error", "detail": str(exc.detail), "status_code": exc.status_code}
+        return
+
     if eligible_set.eligible_count == 0:
         reasons = "; ".join(
             f"{mid}: {reason}" for mid, reason in eligible_set.ineligible_models.items()
@@ -1894,7 +2064,26 @@ async def iter_chat_sse(
         }
         return
 
-    # Step 4: LinUCB Contextual Router (directly routes on eligible models)
+    # Step 3: Local classification triage (zero remote LLM latency)
+    decision = _get_local_decision(
+        query,
+        history=history,
+        available=available,
+        document_tokens=raw_doc_tokens,
+        has_documents=bool(doc_count),
+    )
+    analyzer_lat = decision.analyzer_result.latency_ms
+    analyzer_cost = _compute_analyzer_cost(decision)
+
+    yield {
+        "event": "analyzer",
+        "info": decision.to_analyzer_info(cost_usd=analyzer_cost).model_dump(),
+    }
+
+    # Step 3b: Feature extraction
+    x_t = feature_extractor.extract(query, history=history if decision.context_required else None)
+
+    # Step 4: LinUCB Contextual Router (directly routes on benchmark-eligible models)
     t_route = time.perf_counter()
     bandit_decision = linucb_router.route(
         x_t,
@@ -1902,6 +2091,7 @@ async def iter_chat_sse(
         strategy=strategy,
         task_type=decision.task_type,
         complexity=decision.complexity,
+        estimated_input_tokens=in_tok,
     )
     primary_model = bandit_decision.selected_model
     fallback_chain = bandit_decision.fallback_chain
@@ -1914,13 +2104,13 @@ async def iter_chat_sse(
             is_specialized = decision.task_type in ("coding", "reasoning", "agentic", "creative", "analysis", "math")
             is_escalated = decision.complexity in ("medium", "hard", "frontier")
 
-            # Only reuse pinned tier if the conversation context is genuinely required
-            # and the query isn't specialized/escalated to a higher requirement
-            if decision.context_required and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
+            if decision.context_required and not doc_ids and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
                 pinned_match = None
                 for m in eligible_set.eligible_models:
                     if m.tier == pin["tier_id"]:
-                        pinned_match = m
+                        safe_win = getattr(m, "benchmark_safe_context_window", m.context_window)
+                        if in_tok + out_tok <= safe_win:
+                            pinned_match = m
                         break
                 if pinned_match:
                     primary_model = pinned_match
@@ -1933,7 +2123,6 @@ async def iter_chat_sse(
                         arm_epoch=getattr(primary_model, "arm_epoch", 1) or 1,
                     )
             else:
-                # Independent query or specialized/escalated: follow LinUCB and update the pin
                 tiers_store.get_or_set_conversation_pin(
                     conversation_id,
                     tier_id=primary_model.tier,
@@ -1994,6 +2183,9 @@ async def iter_chat_sse(
         outcome.feature_vector = x_t.tolist() if x_t is not None else None
         outcome.context_compressed = context_compressed
         outcome.compression_ratio = compression_ratio
+        outcome.document_mode = doc_mode
+        outcome.document_count = doc_count
+        outcome.document_tokens = raw_doc_tokens
         persist_outcome(query, outcome)
         yield {"event": "delta", "text": outcome.response_text}
         yield done_event_payload(outcome)
@@ -2135,6 +2327,9 @@ async def iter_chat_sse(
     outcome.feature_vector = x_t.tolist() if x_t is not None else None
     outcome.context_compressed = context_compressed
     outcome.compression_ratio = compression_ratio
+    outcome.document_mode = doc_mode
+    outcome.document_count = doc_count
+    outcome.document_tokens = raw_doc_tokens
     persist_outcome(query, outcome)
 
     if conversation_id and served and outcome.success:
@@ -2163,5 +2358,8 @@ async def iter_chat_sse(
             "vector": x_t,
             "strategy": strategy,
             "config_signature": config_sig,
+            "document_mode": doc_mode,
+            "document_count": doc_count,
+            "document_tokens": raw_doc_tokens,
         })
     yield done_event_payload(outcome)

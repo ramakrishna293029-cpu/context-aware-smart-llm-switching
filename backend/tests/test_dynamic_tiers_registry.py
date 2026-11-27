@@ -316,18 +316,18 @@ def test_tiers_crud_rest_endpoints(client: TestClient):
     get_res2 = client.get("/api/tiers")
     assert len(get_res2.json()["tiers"]) == 7
 
-    # 3. PUT /api/tiers/tier_7 -> changes endpoint_model, arm_epoch bumps to 2
+    # 3. PUT /api/tiers/tier_7 -> changes endpoint_model to an unused model, arm_epoch bumps to 2
     put_res = client.put(
         "/api/tiers/tier_7",
         json={
             "provider": "groq",
-            "endpoint_model": "qwen/qwen3.8-27b",
+            "endpoint_model": "llama-3.3-70b-versatile",
             "specialty_focus": "coding",
         },
     )
     assert put_res.status_code == 200
     updated = put_res.json()
-    assert updated["endpoint_model"] == "qwen/qwen3.8-27b"
+    assert updated["endpoint_model"] == "llama-3.3-70b-versatile"
     assert updated["arm_epoch"] == 2
 
     # 4. POST /api/tiers/reorder

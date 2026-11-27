@@ -346,9 +346,15 @@ def compute_model_capability_raw(
         ttft_ms = float(model.get("latency_ttft_ms") or model.get("expected_latency_ms") or 500.0)
         raw_fast_routine = 10000.0 / max(20.0, ttft_ms)
 
-    # Long Context: monotonically derived from context_length
+    # Long Context: weighted by benchmark-verified retention fraction (RULER / NoLiMa cliffs)
+    from .registry import get_long_context_retention
+
     cw = float(model.get("context_window") or model.get("context_length") or 8192)
-    raw_long_context = math.log2(max(1024.0, cw))
+    prov = str(model.get("provider") or "").lower().strip()
+    ep = str(model.get("endpoint_model") or model.get("model_id") or "").lower().strip()
+    retention = get_long_context_retention(prov, ep, int(cw))
+    effective_cw = max(1024.0, cw * retention)
+    raw_long_context = math.log2(effective_cw)
 
     # Agentic Tool Use: strictly decoupled from coding, gated by supports_tools
     supports_tools = bool(model.get("supports_tools", False))
@@ -527,19 +533,69 @@ def calculate_pareto_frontiers(
                 p_i.dominated_by = None
 
 
+def evaluate_model_context_criteria(model: Dict[str, Any]) -> Dict[str, Any]:
+    """Evaluates advertised context window vs verified benchmark-safe retention window."""
+    from .registry import get_long_context_retention
+
+    provider = str(model.get("provider") or "").lower().strip()
+    endpoint = str(model.get("endpoint_model") or model.get("model_id") or "").strip()
+    advertised = int(model.get("context_window") or model.get("context_length") or 131072)
+    retention = get_long_context_retention(provider, endpoint, advertised)
+    safe_win = advertised if advertised <= 4096 else max(4096, min(advertised, int(advertised * retention)))
+    needs_switch = retention < 0.50 and advertised >= 65536
+    warning = None
+    if needs_switch:
+        warning = (
+            f"Advertised {advertised:,} tokens, but long-context retention drops sharply above "
+            f"{safe_win:,} tokens ({int(retention * 100)}%); large inputs auto-switch to 200K-1M tiers."
+        )
+    return {
+        "model_id": model.get("model_id") or endpoint,
+        "provider": provider,
+        "endpoint_model": endpoint,
+        "advertised_context_window": advertised,
+        "benchmark_safe_context_window": safe_win,
+        "long_context_retention": round(retention, 3),
+        "needs_auto_switch_for_long_context": needs_switch,
+        "warning": warning,
+    }
+
+
+def _canonical_candidate_key(model: Dict[str, Any]) -> str:
+    raw_ep = str(model.get("endpoint_model") or model.get("model_id") or "").strip()
+    norm = model_matcher.normalize_model_id(raw_ep)
+    if norm:
+        return f"norm:{norm}"
+    prov = str(model.get("provider") or "").strip().lower()
+    return f"{prov}:{raw_ep.lower()}"
+
+
 def suggest_tiers(models: List[Dict[str, Any]], num_tiers: int = 6) -> Dict[str, Any]:
-    """Suggests an optimal progressive hierarchy of N non-duplicate tiers."""
+    """Suggests an optimal progressive hierarchy of strictly unique, non-duplicate tiers."""
     if not models or num_tiers <= 0:
         return {"tiers": []}
 
-    # Deduplicate candidates by unique identity
+    # Deduplicate candidates by canonical normalized model identity so aliases/prefixes never collide
     unique_candidates: List[Dict[str, Any]] = []
-    seen_keys: Set[str] = set()
+    best_by_canon: Dict[str, Dict[str, Any]] = {}
+    ordered_keys: List[str] = []
     for m in models:
-        key = str(m.get("model_id") or m.get("endpoint_model") or "").strip()
-        if key and key not in seen_keys:
-            seen_keys.add(key)
-            unique_candidates.append(dict(m))
+        raw_id = str(m.get("model_id") or m.get("endpoint_model") or "").strip()
+        if not raw_id:
+            continue
+        ckey = _canonical_candidate_key(m)
+        if ckey not in best_by_canon:
+            best_by_canon[ckey] = dict(m)
+            ordered_keys.append(ckey)
+        else:
+            # Prefer direct provider specs over OpenRouter proxy aliases if both exist
+            cur_prov = str(best_by_canon[ckey].get("provider") or "").lower()
+            new_prov = str(m.get("provider") or "").lower()
+            if cur_prov in ("", "openrouter") and new_prov not in ("", "openrouter"):
+                best_by_canon[ckey] = dict(m)
+
+    for ckey in ordered_keys:
+        unique_candidates.append(best_by_canon[ckey])
 
     if not unique_candidates:
         return {"tiers": []}
@@ -558,49 +614,47 @@ def suggest_tiers(models: List[Dict[str, Any]], num_tiers: int = 6) -> Dict[str,
             c["benchmark_confidence"] = p.benchmark_confidence
             c["pareto_status"] = p.pareto_status
 
-    # Rank candidates
     # S1 for fast routine: high fast_routine, low latency
     def _score_routine(m: Dict[str, Any]) -> float:
         fr = m.get("fast_routine") or m.get("capabilities", {}).get("fast_routine", 0.5)
         lat = float(m.get("expected_latency_ms") or 500.0)
         return float(fr) * 1.5 - (lat / 1000.0)
 
-    # S_N for frontier: high composite capability, top reasoning, coding
+    # S_N for frontier: high composite capability, top reasoning, coding, and long_context
     def _score_frontier(m: Dict[str, Any]) -> float:
         caps = m.get("capabilities", {})
         comp = sum(caps.values()) / max(1, len(caps))
         reas = caps.get("deep_reasoning", 0.5)
         code = caps.get("coding", 0.5)
+        lctx = caps.get("long_context", 0.5)
         qual = float(m.get("quality") or comp)
-        return 0.4 * qual + 0.3 * reas + 0.3 * code
+        return 0.35 * qual + 0.25 * reas + 0.25 * code + 0.15 * lctx
 
     selected: List[Dict[str, Any]] = []
+    target_count = min(num_tiers, len(unique_candidates))
 
-    if len(unique_candidates) <= num_tiers:
-        # Fewer candidates than N: sort by progressive capability and pad if needed
+    if target_count <= 2 or len(unique_candidates) <= target_count:
+        # Never pad with duplicates! Cap at unique_candidates length ordered progressively
         unique_candidates.sort(key=_score_frontier)
-        for i in range(num_tiers):
-            idx = min(i, len(unique_candidates) - 1)
-            selected.append(unique_candidates[idx])
+        selected = unique_candidates[:target_count]
     else:
         # Tier 1: Best fast routine
         unique_candidates.sort(key=_score_routine, reverse=True)
         tier_1 = unique_candidates.pop(0)
         selected.append(tier_1)
 
-        # Tier N: Best frontier
+        # Tier N: Best frontier (with strong context capability prioritized)
         unique_candidates.sort(key=_score_frontier, reverse=True)
         tier_n = unique_candidates.pop(0)
 
-        # Remaining intermediate tiers
-        num_intermediate = num_tiers - 2
+        num_intermediate = target_count - 2
         intermediate: List[Dict[str, Any]] = []
-
-        if num_intermediate > 0:
-            # Sort remaining by composite capability ascending
+        if num_intermediate > 0 and unique_candidates:
             unique_candidates.sort(key=_score_frontier)
             step = len(unique_candidates) / float(num_intermediate + 1)
             for i in range(1, num_intermediate + 1):
+                if not unique_candidates:
+                    break
                 idx = min(int(round(i * step)) - 1, len(unique_candidates) - 1)
                 idx = max(0, idx)
                 intermediate.append(unique_candidates.pop(idx))
@@ -608,9 +662,14 @@ def suggest_tiers(models: List[Dict[str, Any]], num_tiers: int = 6) -> Dict[str,
         selected.extend(intermediate)
         selected.append(tier_n)
 
-    # Build output payload
+    # Build output payload guaranteeing unique underlying endpoints
     result_tiers: List[Dict[str, Any]] = []
+    emitted_canon: Set[str] = set()
     for i, m in enumerate(selected, start=1):
+        ckey = _canonical_candidate_key(m)
+        if ckey in emitted_canon:
+            continue
+        emitted_canon.add(ckey)
         raw_id = str(m.get("model_id") or m.get("endpoint_model") or "").strip()
         provider = m.get("provider")
         if not provider and "/" in raw_id:

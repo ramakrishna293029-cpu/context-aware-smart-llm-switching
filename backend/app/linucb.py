@@ -259,6 +259,7 @@ def _compute_candidate_suitability(
     strategy: Optional[str] = None,
     task_type: Optional[str] = None,
     complexity: Optional[str] = None,
+    estimated_input_tokens: int = 0,
 ) -> float:
     """Computes a deterministic context and strategy suitability score.
 
@@ -286,6 +287,7 @@ def _compute_candidate_suitability(
     q_factor = getattr(model, "quality", 0.8) or 0.8
     c_factor = getattr(model, "coding", 0.8) or 0.8
     r_factor = getattr(model, "reasoning", 0.8) or 0.8
+    safe_ctx = getattr(model, "benchmark_safe_context_window", getattr(model, "context_window", 128000)) or 128000
 
     # Specific operational strategy overrides
     if strat == "lowest_cost":
@@ -297,6 +299,13 @@ def _compute_candidate_suitability(
 
     # Base suitability
     score = q_factor * 1.5 + cost_factor * 1.2 + lat_factor * 0.8
+
+    # Long-context input boost for proven high-retention windows when payload > 8K tokens
+    if estimated_input_tokens > 8000:
+        if safe_ctx >= 200000:
+            score += 2.8
+        elif safe_ctx <= 32768:
+            score -= 2.5
 
     # 1. Low complexity / Routine / Fastpass / Simple Factual / Routine Summary
     if comp == "low" or t_type in ("greeting", "fastpass", "summarization", "routine"):
@@ -568,6 +577,7 @@ class LinUCBRouter:
         strategy: Optional[str] = None,
         task_type: Optional[str] = None,
         complexity: Optional[str] = None,
+        estimated_input_tokens: int = 0,
     ) -> BanditDecision:
         """Routes prompt context across eligible models using Disjoint LinUCB.
 
@@ -653,12 +663,12 @@ class LinUCBRouter:
         # (coding -> Tier 4, reasoning/math -> Tier 5, routine -> Tier 1/2, balanced general -> Tier 3, frontier -> Tier 6).
         # Monotonic suitability bonus prevents negative-score rank inversion.
         # When neither is provided (pure regression test mode), preserve strict descending UCB ordering.
-        if (task_type is not None or complexity is not None) or (strategy and strategy in ("lowest_cost", "fastest", "highest_quality")):
+        if (task_type is not None or complexity is not None or estimated_input_tokens > 8000) or (strategy and strategy in ("lowest_cost", "fastest", "highest_quality")):
             scored_pairs.sort(
                 key=lambda pair: (
-                    pair[1] + 0.50 * (_compute_candidate_suitability(pair[0], strategy, task_type, complexity) / 5.0),
+                    pair[1] + 0.50 * (_compute_candidate_suitability(pair[0], strategy, task_type, complexity, estimated_input_tokens) / 5.0),
                     round(pair[1], 5),
-                    _compute_candidate_suitability(pair[0], strategy, task_type, complexity),
+                    _compute_candidate_suitability(pair[0], strategy, task_type, complexity, estimated_input_tokens),
                 ),
                 reverse=True,
             )
@@ -666,7 +676,7 @@ class LinUCBRouter:
             scored_pairs.sort(
                 key=lambda pair: (
                     round(pair[1], 5),
-                    _compute_candidate_suitability(pair[0], strategy, task_type, complexity),
+                    _compute_candidate_suitability(pair[0], strategy, task_type, complexity, estimated_input_tokens),
                 ),
                 reverse=True,
             )

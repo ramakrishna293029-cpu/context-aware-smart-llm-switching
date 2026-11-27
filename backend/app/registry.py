@@ -28,19 +28,19 @@ KNOWN_MODELS: Dict[str, tuple] = {
     # 6 Core Architecture Tiers + Analyzer
     # Pricing verified from official Google AI Studio (ai.google.dev/pricing)
     # and GroqCloud (groq.com/pricing) as of November 10, 2026.
-    "gemini:gemini-3.1-flash-lite":     (0.82, 0.80, 0.80, 0.050, 0.20, 250, 1000000),
+    "gemini:gemini-3.1-flash-lite":     (0.82, 0.80, 0.80, 0.250, 1.50, 250, 1000000),
     "gemini:gemini-3.5-flash-lite":     (0.82, 0.78, 0.78, 0.075, 0.30, 300, 1048576),
     "groq:openai/gpt-oss-20b":          (0.84, 0.80, 0.82, 0.075, 0.30, 200, 131072),
-    "gemini:gemini-3.6-flash":          (0.88, 0.85, 0.86, 0.150, 0.60, 450, 1048576),
+    "gemini:gemini-3.6-flash":          (0.88, 0.85, 0.86, 0.300, 1.50, 450, 1048576),
     "groq:qwen/qwen3.8-27b":            (0.92, 0.88, 0.96, 0.800, 4.00, 320, 131072),
     "groq:openai/gpt-oss-120b":         (0.96, 0.97, 0.92, 0.150, 0.60, 480, 131072),
-    "gemini:gemini-3.8-flash":          (0.97, 0.95, 0.94, 0.300, 1.20, 600, 1048576),
-    "gemini:gemini-3.5-flash":          (0.86, 0.82, 0.82, 0.150, 0.60, 400, 1048576),
+    "gemini:gemini-3.8-flash":          (0.97, 0.95, 0.94, 0.750, 3.75, 600, 1048576),
+    "gemini:gemini-3.5-flash":          (0.86, 0.82, 0.82, 0.300, 2.50, 400, 1048576),
 
     # Legacy Gemini models
-    "gemini:gemini-2.5-flash-lite":     (0.80, 0.72, 0.75, 0.075, 0.30, 400, 1048576),
-    "gemini:gemini-2.5-flash":          (0.86, 0.80, 0.82, 0.150, 0.60, 600, 1048576),
-    "gemini:gemini-flash-latest":       (0.86, 0.80, 0.82, 0.150, 0.60, 600, 1048576),
+    "gemini:gemini-2.5-flash-lite":     (0.80, 0.72, 0.75, 0.100, 0.40, 400, 1048576),
+    "gemini:gemini-2.5-flash":          (0.86, 0.80, 0.82, 0.300, 2.50, 600, 1048576),
+    "gemini:gemini-flash-latest":       (0.86, 0.80, 0.82, 0.300, 2.50, 600, 1048576),
     "gemini:gemini-1.5-flash":          (0.80, 0.72, 0.75, 0.075, 0.30, 700, 1048576),
     "gemini:gemini-2.5-pro":            (0.95, 0.94, 0.92, 1.250, 5.00, 1200, 2097152),
     "gemini:gemini-1.5-pro":            (0.92, 0.90, 0.88, 1.250, 5.00, 1200, 2097152),
@@ -79,14 +79,70 @@ KNOWN_MODELS: Dict[str, tuple] = {
 }
 
 # Fallback tier defaults (Verified against official Google AI Studio and GroqCloud APIs)
-ANALYZER_DEFAULTS = (0.82, 0.80, 0.80, 0.05, 0.20, 250, 1000000)
+ANALYZER_DEFAULTS = (0.82, 0.80, 0.80, 0.25, 1.50, 250, 1000000)
 TIER1_DEFAULTS = (0.82, 0.78, 0.78, 0.075, 0.30, 300, 1048576)
 TIER2_DEFAULTS = (0.84, 0.80, 0.82, 0.075, 0.30, 200, 131072)
-TIER3_DEFAULTS = (0.88, 0.85, 0.86, 0.15, 0.60, 450, 1048576)
+TIER3_DEFAULTS = (0.88, 0.85, 0.86, 0.30, 1.50, 450, 1048576)
 TIER4_DEFAULTS = (0.92, 0.88, 0.96, 0.80, 4.00, 320, 131072)
 TIER5_DEFAULTS = (0.96, 0.97, 0.92, 0.15, 0.60, 480, 131072)
 TIER6_DEFAULTS = (0.98, 0.96, 0.95, 1.25, 5.00, 800, 2097152)
 CUSTOM_DEFAULTS = (0.85, 0.80, 0.80, 0.10, 0.20, 400, 32768)
+
+# Benchmark-calibrated effective long-context retention fractions (RULER / NoLiMa).
+# Prevents routing >32K prompts onto models that exhibit severe recall cliffs despite
+# larger advertised context windows (e.g., Groq gpt-oss-120b 131K advertised -> 32K safe).
+MODEL_BANDWIDTH_PROFILES: Dict[str, float] = {
+    "groq:openai/gpt-oss-120b": 0.25,
+    "groq:openai/gpt-oss-20b": 0.125,
+    "groq:qwen/qwen3.8-27b": 0.125,
+    "groq:qwen/qwen3.6-27b": 0.125,
+    "groq:groq/compound-mini": 0.125,
+    "groq:llama-3.1-8b-instant": 0.125,
+    "groq:llama-3.3-70b-versatile": 0.25,
+    "groq:deepseek-r1-distill-llama-70b": 0.25,
+    "gemini:gemini-3.1-flash-lite": 0.85,
+    "gemini:gemini-3.5-flash-lite": 0.85,
+    "gemini:gemini-3.6-flash": 0.90,
+    "gemini:gemini-3.8-flash": 0.95,
+    "gemini:gemini-3.5-flash": 0.90,
+    "gemini:gemini-2.5-flash-lite": 0.85,
+    "gemini:gemini-2.5-flash": 0.90,
+    "gemini:gemini-flash-latest": 0.90,
+    "gemini:gemini-2.5-pro": 0.95,
+    "gemini:gemini-1.5-pro": 0.95,
+    "openrouter:meta-llama/llama-3.2-3b-instruct": 0.125,
+    "openrouter:google/gemma-2-9b-it": 1.0,
+    "openrouter:google/gemma-2-27b-it": 1.0,
+    "openrouter:qwen/qwen-2.5-coder-32b-instruct": 0.50,
+    "openrouter:meta-llama/llama-3.1-70b-instruct": 0.50,
+    "openrouter:deepseek/deepseek-r1": 0.50,
+    "openrouter:anthropic/claude-3.5-sonnet": 0.90,
+    "mock:demo-fast": 0.25,
+    "mock:demo-tier_1": 0.85,
+    "mock:demo-tier_2": 0.125,
+    "mock:demo-tier_3": 0.90,
+    "mock:demo-tier_4": 0.125,
+    "mock:demo-tier_5": 0.25,
+    "mock:demo-tier_6": 0.95,
+}
+
+
+def get_long_context_retention(provider: str, endpoint_model: str, context_window: int = 131072) -> float:
+    """Resolves verified long-context benchmark retention factor (0..1]."""
+    p = (provider or "").lower().strip()
+    m = (endpoint_model or "").lower().strip()
+    exact = MODEL_BANDWIDTH_PROFILES.get(f"{p}:{m}")
+    if exact is not None:
+        return exact
+    if "gpt-oss-120b" in m or "70b" in m:
+        return 0.25 if p == "groq" else 0.50
+    if any(tok in m for tok in ("3b", "7b", "8b", "9b", "20b", "27b", "gpt-oss")):
+        return 0.125 if context_window >= 65536 else 0.50
+    if p == "groq":
+        return 0.25
+    if p == "gemini" or context_window >= 500000:
+        return 0.90
+    return 0.75
 
 
 @dataclass(frozen=True)
@@ -118,6 +174,7 @@ class ModelSpec:
     capability_vector: Optional[Dict[str, float]] = None
     max_input_tokens: Optional[int] = None
     tpm_limit: Optional[int] = None
+    long_context_retention: float = 1.0
 
     @property
     def effective_context_window(self) -> int:
@@ -128,6 +185,16 @@ class ModelSpec:
         if self.tpm_limit is not None and self.tpm_limit > 0:
             limits.append(self.tpm_limit)
         return min(limits)
+
+    @property
+    def benchmark_safe_context_window(self) -> int:
+        """Reliable usable context window after accounting for RULER/NoLiMa retention cliffs."""
+        eff = self.effective_context_window
+        ret = max(0.05, min(1.0, float(getattr(self, "long_context_retention", 1.0) or 1.0)))
+        safe = int(eff * ret)
+        if eff <= 4096:
+            return eff
+        return max(4096, min(eff, safe))
 
     @property
     def available(self) -> bool:
@@ -189,6 +256,7 @@ def _build_model(
         return None
 
     quality, reasoning, coding, in_price, out_price, latency, ctx = _model_metadata(provider, model_name, tier_defaults)
+    retention = get_long_context_retention(provider, model_name, ctx)
     mid = model_id_override or f"{provider}-{tier}"
     lbl = display_label or tier_label
     return ModelSpec(
@@ -217,6 +285,7 @@ def _build_model(
         benchmark_confidence=benchmark_confidence,
         pareto_status=pareto_status,
         capability_vector=capability_vector,
+        long_context_retention=retention,
     )
 
 
@@ -239,6 +308,7 @@ def _build_demo_models() -> List[ModelSpec]:
             context_window=1048576,
             tier="analyzer",
             demo_mode=True,
+            long_context_retention=0.90,
         ),
         ModelSpec(
             model_id="demo-tier_1",
@@ -256,6 +326,7 @@ def _build_demo_models() -> List[ModelSpec]:
             context_window=1048576,
             tier="tier_1",
             demo_mode=True,
+            long_context_retention=0.85,
         ),
         ModelSpec(
             model_id="demo-tier_2",
@@ -273,6 +344,7 @@ def _build_demo_models() -> List[ModelSpec]:
             context_window=131072,
             tier="tier_2",
             demo_mode=True,
+            long_context_retention=0.125,
         ),
         ModelSpec(
             model_id="demo-tier_3",
@@ -281,8 +353,8 @@ def _build_demo_models() -> List[ModelSpec]:
             endpoint_model="demo-tier_3",
             api_key="",
             base_url="",
-            input_price_per_mtok=0.15,
-            output_price_per_mtok=0.60,
+            input_price_per_mtok=0.30,
+            output_price_per_mtok=1.50,
             expected_latency_ms=400,
             quality=0.85,
             reasoning=0.82,
@@ -290,6 +362,7 @@ def _build_demo_models() -> List[ModelSpec]:
             context_window=1048576,
             tier="tier_3",
             demo_mode=True,
+            long_context_retention=0.90,
         ),
         ModelSpec(
             model_id="demo-tier_4",
@@ -307,6 +380,7 @@ def _build_demo_models() -> List[ModelSpec]:
             context_window=131072,
             tier="tier_4",
             demo_mode=True,
+            long_context_retention=0.125,
         ),
         ModelSpec(
             model_id="demo-tier_5",
@@ -324,6 +398,7 @@ def _build_demo_models() -> List[ModelSpec]:
             context_window=131072,
             tier="tier_5",
             demo_mode=True,
+            long_context_retention=0.25,
         ),
         ModelSpec(
             model_id="demo-tier_6",
@@ -341,6 +416,7 @@ def _build_demo_models() -> List[ModelSpec]:
             context_window=2097152,
             tier="tier_6",
             demo_mode=True,
+            long_context_retention=0.95,
         ),
     ]
 
@@ -538,6 +614,7 @@ def build_models_from_credentials(
                     elif endpoint_model in latency_map:
                         latency = latency_map[endpoint_model]
 
+                    retention = get_long_context_retention(provider, endpoint_model, ctx)
                     spec = ModelSpec(
                         model_id=model_id,
                         name=f"{endpoint_model} ({display_label})",
@@ -559,6 +636,7 @@ def build_models_from_credentials(
                         arm_epoch=arm_epoch,
                         display_label=display_label,
                         specialty_focus=specialty_focus,
+                        long_context_retention=retention,
                     )
                     specs.append(spec)
                 db_tiers_loaded = len([s for s in specs if s.tier != "analyzer"]) > 0
@@ -569,7 +647,7 @@ def build_models_from_credentials(
     # 3. OpenRouter-Only Mode (when no Gemini/Groq/OpenAI keys are present)
     if not db_tiers_loaded:
         if creds.has_openrouter and not creds.has_gemini and not creds.has_groq and not creds.has_openai:
-            # OpenRouter response model tiers
+            # OpenRouter response model tiers (strictly 6 unique models)
             or_t1 = _build_model(
                 "tier_1", creds.fast_model or cfg.openrouter_fast_model,
                 creds.openrouter_api_key or "", cfg.openrouter_base_url,
@@ -580,7 +658,7 @@ def build_models_from_credentials(
                 specs.append(or_t1)
 
             or_t2 = _build_model(
-                "tier_2", cfg.openrouter_balanced_model,
+                "tier_2", cfg.openrouter_fast_general_model,
                 creds.openrouter_api_key or "", cfg.openrouter_base_url,
                 TIER2_DEFAULTS, "Tier 2: Fast General", "openrouter",
                 model_id_override="openrouter-tier_2",
@@ -920,6 +998,9 @@ class ModelRegistry:
                 "reasoning": s.reasoning,
                 "coding": s.coding,
                 "context_window": s.context_window,
+                "effective_context_window": s.effective_context_window,
+                "benchmark_safe_context_window": s.benchmark_safe_context_window,
+                "long_context_retention": s.long_context_retention,
                 "input_price_per_mtok": s.input_price_per_mtok,
                 "output_price_per_mtok": s.output_price_per_mtok,
                 "expected_latency_ms": s.expected_latency_ms,

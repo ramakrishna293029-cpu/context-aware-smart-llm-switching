@@ -173,13 +173,18 @@ def _payload(
     json_mode: bool = False,
     max_tokens: Optional[int] = None,
 ) -> dict:
+    from ..eligibility import bandwidth_tracker
+
     req_max_tokens = max_tokens or settings.default_max_output_tokens
     if model.provider == "groq":
         # Estimate input tokens from prompt and history (~4 chars per token)
         est_input = sum((len(m.content or "") // 4) + 4 for m in messages)
-        # Groq free tier models enforce 8,000 TPM and 1,000 OTPM limits.
-        # Clamp max_tokens to prevent TPM/OTPM budget overflow on long context.
-        if est_input > 3500:
+        # Adapt to live org TPM cap if calibrated; otherwise conservative free-tier 8,000 TPM safety floor
+        observed_org_tpm = bandwidth_tracker.get_org_tpm(model.model_id)
+        if observed_org_tpm and observed_org_tpm > 8500:
+            headroom = max(512, observed_org_tpm - est_input - 256)
+            req_max_tokens = min(req_max_tokens, headroom)
+        elif est_input > 3500:
             safe_max = max(256, min(req_max_tokens, 7500 - est_input, 1000))
             req_max_tokens = safe_max
         else:
@@ -247,13 +252,24 @@ def _error_from_response(model: "ModelSpec", resp: httpx.Response) -> LLMAdapter
 def _record_rate_limit_headers(model: "ModelSpec", resp_headers: Any) -> None:
     if not resp_headers or not hasattr(resp_headers, "get"):
         return
+    from ..eligibility import bandwidth_tracker
+
+    # Normalize case-insensitive lookup across dict or httpx.Headers
+    limit_tok_raw = resp_headers.get("x-ratelimit-limit-tokens")
+    if limit_tok_raw is not None:
+        try:
+            limit_tok = int(float(limit_tok_raw))
+            if limit_tok > 0:
+                bandwidth_tracker.record_org_tpm(model.model_id, limit_tok, ttl_s=300.0)
+        except (ValueError, TypeError):
+            pass
+
     rem_tok_raw = resp_headers.get("x-ratelimit-remaining-tokens")
     if rem_tok_raw is None:
         return
     try:
         rem_tok = int(float(rem_tok_raw))
         if rem_tok > 0 and rem_tok < model.effective_context_window:
-            from ..eligibility import bandwidth_tracker
             bandwidth_tracker.record_cap(model.model_id, max(1024, rem_tok), ttl_s=30.0)
     except (ValueError, TypeError):
         pass

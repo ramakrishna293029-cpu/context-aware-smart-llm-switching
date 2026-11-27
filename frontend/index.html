@@ -279,6 +279,18 @@
             </div>
 
             <form id="composer-form" class="composer-card">
+              <div id="dropzone-overlay" class="dropzone-overlay hidden" aria-hidden="true">
+                <span>Drop .pdf, .txt, or .md files (up to 50 MB each)</span>
+              </div>
+              <input
+                id="file-upload-input"
+                type="file"
+                accept=".pdf,.txt,.md,application/pdf,text/plain,text/markdown"
+                multiple
+                class="sr-only"
+                aria-label="Attach .pdf, .txt, or .md files"
+              />
+              <div id="attachment-tray" class="attachment-tray hidden" aria-live="polite" aria-label="Attached documents"></div>
               <textarea
                 id="query-input"
                 class="composer-textarea"
@@ -289,6 +301,18 @@
 
               <div class="composer-bottom-row">
                 <div class="composer-controls-left">
+                  <button
+                    id="attach-file-btn"
+                    type="button"
+                    class="composer-tool-btn"
+                    title="Attach .pdf, .txt, or .md files"
+                    aria-label="Attach files"
+                  >
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48" />
+                    </svg>
+                    <span>Attach</span>
+                  </button>
                   <div id="composer-mode-pills" class="composer-mode-pills" role="group" aria-label="Routing strategy"></div>
                   <select id="strategy-select" class="strategy-select-compact sr-only" aria-label="Routing strategy select">
                     <option value="balanced">Balanced</option>

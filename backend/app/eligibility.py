@@ -129,6 +129,7 @@ class BandwidthHeadroomTracker:
     def __init__(self, default_ttl_s: float = 60.0) -> None:
         self._lock = threading.Lock()
         self._caps: Dict[str, Tuple[int, float]] = {}  # model_id -> (max_tokens, expires_at)
+        self._org_tpms: Dict[str, Tuple[int, float]] = {}  # model_id -> (tpm_limit, expires_at)
         self._default_ttl_s = default_ttl_s
 
     def record_cap(self, model_id: str, max_tokens: int, ttl_s: Optional[float] = None) -> None:
@@ -152,9 +153,28 @@ class BandwidthHeadroomTracker:
                 return None
             return entry[0]
 
+    def record_org_tpm(self, model_id: str, tpm_limit: int, ttl_s: Optional[float] = None) -> None:
+        if not model_id or tpm_limit <= 0:
+            return
+        exp = time.monotonic() + (ttl_s if ttl_s is not None else max(300.0, self._default_ttl_s))
+        with self._lock:
+            self._org_tpms[model_id] = (int(tpm_limit), exp)
+
+    def get_org_tpm(self, model_id: str) -> Optional[int]:
+        now = time.monotonic()
+        with self._lock:
+            entry = self._org_tpms.get(model_id)
+            if not entry:
+                return None
+            if entry[1] <= now:
+                self._org_tpms.pop(model_id, None)
+                return None
+            return entry[0]
+
     def clear(self) -> None:
         with self._lock:
             self._caps.clear()
+            self._org_tpms.clear()
 
 
 bandwidth_tracker = BandwidthHeadroomTracker()
@@ -251,6 +271,7 @@ class EligibilityFilter:
         max_budget_usd: Optional[float] = None,
         circuit_registry: Any = None,
         tracker: Any = None,
+        enforce_long_context_benchmark: bool = False,
     ) -> EligibleSet:
         """Filter candidate models through 4 hard constraints strictly.
 
@@ -341,16 +362,27 @@ class EligibilityFilter:
             raw_max_in = getattr(model, "max_input_tokens", None)
             raw_tpm = getattr(model, "tpm_limit", None)
             live_cap = bandwidth_tracker.get_cap(model_id)
-            for lim in (raw_max_in, raw_tpm, live_cap):
+            org_tpm = bandwidth_tracker.get_org_tpm(model_id) if enforce_long_context_benchmark else None
+            for lim in (raw_max_in, raw_tpm, live_cap, org_tpm):
                 if isinstance(lim, (int, float)) and lim > 0:
                     effective_limit = min(effective_limit, int(lim))
 
             if total_tokens > effective_limit:
+                reason_tag = "Org TPM/bandwidth limit exceeded" if org_tpm and effective_limit == org_tpm else "Context window exceeded"
                 ineligible_models[model_id] = (
-                    f"Context window exceeded: requested {total_tokens} tokens "
+                    f"{reason_tag}: requested {total_tokens} tokens "
                     f"(in={in_tok}, out={out_tok}) > effective limit {effective_limit}"
                 )
                 continue
+
+            if enforce_long_context_benchmark:
+                safe_ctx = getattr(model, "benchmark_safe_context_window", effective_limit)
+                if isinstance(safe_ctx, (int, float)) and 0 < int(safe_ctx) < effective_limit and total_tokens > int(safe_ctx):
+                    ineligible_models[model_id] = (
+                        f"Benchmark safe context limit exceeded: requested {total_tokens} tokens "
+                        f"> {int(safe_ctx)} verified retention window (advertised {effective_limit})"
+                    )
+                    continue
 
             # 3. Request Cost Budget Cap
             in_price = getattr(model, "input_price_per_mtok", 0.0) or 0.0

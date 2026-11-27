@@ -21,6 +21,7 @@ class ChatRequest(BaseModel):
     deadline_ms: Optional[float] = Field(default=None, description="Latency deadline in ms for statistical deadline compliance")
     max_budget_usd: Optional[float] = Field(default=None, description="Maximum budget cap in USD for this query")
     session_last_model_id: Optional[str] = Field(default=None, description="Previous turn served model ID for hysteresis continuity")
+    document_ids: List[str] = Field(default_factory=list, description="Attached uploaded document IDs (.pdf, .txt, .md)")
 
     @model_validator(mode="before")
     @classmethod
@@ -134,6 +135,30 @@ class ChatResponse(BaseModel):
     ineligible_models: Optional[Dict[str, str]] = None
     context_compressed: bool = False
     compression_ratio: Optional[float] = None
+    document_mode: Optional[str] = None
+    document_count: int = 0
+    document_tokens: int = 0
+
+
+# --- Document Upload Schemas ---
+class DocumentMetadata(BaseModel):
+    doc_id: str
+    filename: str
+    mime_type: str
+    extension: str
+    byte_size: int
+    page_count: int = 1
+    char_count: int
+    token_count: int
+    chunks_count: int = 0
+    sha256: str
+    preview_text: str = ""
+    truncated: bool = False
+    created_at: str
+
+
+class DocumentListResponse(BaseModel):
+    documents: List[DocumentMetadata] = Field(default_factory=list)
 
 
 # --- Route Preview Schemas ---
@@ -148,6 +173,7 @@ class RoutePreviewRequest(BaseModel):
     estimated_output_tokens: Optional[int] = None
     query_length: Optional[int] = None
     alpha: Optional[float] = None
+    document_ids: List[str] = Field(default_factory=list, description="Attached document IDs for preview estimation")
 
 
 # --- Analyze Only Schemas ---
@@ -291,6 +317,9 @@ class ModelPublicItem(BaseModel):
     reasoning: float
     coding: float
     context_window: int
+    effective_context_window: Optional[int] = None
+    benchmark_safe_context_window: Optional[int] = None
+    long_context_retention: Optional[float] = None
     input_price_per_mtok: float
     output_price_per_mtok: float
     expected_latency_ms: float
@@ -322,6 +351,7 @@ class TierAssignRequest(BaseModel):
     endpoint_model: str
     fallback_model: Optional[str] = None
     specialty_focus: Optional[str] = None
+    allow_swap: bool = False
 
 
 class TierReorderRequest(BaseModel):

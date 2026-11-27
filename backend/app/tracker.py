@@ -179,6 +179,26 @@ CREATE TABLE IF NOT EXISTS external_feed_quota (
     last_success_at REAL,
     last_status TEXT
 );
+
+-- Uploaded document persistence for .pdf, .txt, .md context injection & retrieval
+CREATE TABLE IF NOT EXISTS uploaded_documents (
+    doc_id TEXT PRIMARY KEY,
+    filename TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    extension TEXT NOT NULL,
+    byte_size INTEGER NOT NULL,
+    page_count INTEGER NOT NULL DEFAULT 1,
+    char_count INTEGER NOT NULL,
+    token_count INTEGER NOT NULL,
+    sha256 TEXT NOT NULL,
+    extracted_text TEXT NOT NULL,
+    chunks_json TEXT NOT NULL,
+    preview_text TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    expires_at REAL NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_uploaded_documents_expires ON uploaded_documents(expires_at);
+CREATE INDEX IF NOT EXISTS idx_uploaded_documents_sha256 ON uploaded_documents(sha256);
 """
 
 

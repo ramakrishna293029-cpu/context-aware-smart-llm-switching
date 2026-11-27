@@ -14,7 +14,11 @@ import {
   showToast,
 } from "./utils.js";
 import { AppStore, subscribeStore } from "./store.js";
-import { fetchRoutePreview } from "./api.js";
+import { deleteDocument, fetchRoutePreview, uploadDocuments } from "./api.js";
+
+const MAX_ATTACHED_FILES = 10;
+const MAX_UPLOAD_BYTES = 50 * 1024 * 1024;
+const ALLOWED_DOC_EXTS = [".pdf", ".txt", ".md"];
 
 export const STRATEGY_NAMES = {
   smart: "Balanced",
@@ -110,13 +114,117 @@ export function formatTokenCountShort(tokens) {
   return `${t}`;
 }
 
+export function getAttachedDocs() {
+  return Array.isArray(AppStore.attachedDocs) ? AppStore.attachedDocs : [];
+}
+
+export function clearAttachedDocs(deleteFromServer = false) {
+  const prev = getAttachedDocs();
+  if (deleteFromServer) {
+    prev.forEach((d) => {
+      if (d?.doc_id && !d.uploading) {
+        deleteDocument(d.doc_id).catch(() => {});
+      }
+    });
+  }
+  AppStore.attachedDocs = [];
+  renderAttachmentTray();
+  scheduleRoutePreview();
+}
+
+export function renderAttachmentTray() {
+  const tray = $("attachment-tray");
+  if (!tray) return;
+  const docs = getAttachedDocs();
+  if (!docs.length) {
+    tray.innerHTML = "";
+    tray.classList.add("hidden");
+    return;
+  }
+  tray.classList.remove("hidden");
+  tray.innerHTML = docs.map((d) => {
+    const ext = escapeHtml((d.extension || ".txt").replace(/^\./, ""));
+    const name = escapeHtml(d.filename || "document");
+    const metaLabel = d.uploading
+      ? "Uploading..."
+      : (d.page_count > 1
+          ? `${d.page_count}p · ${formatTokenCountShort(d.token_count)} tok`
+          : `${formatTokenCountShort(d.token_count)} tok`);
+    const docIdAttr = escapeHtml(d.doc_id || d.tempId || "");
+    return `
+      <div class="attachment-chip${d.uploading ? " is-loading" : ""}" data-doc-id="${docIdAttr}">
+        <span class="attachment-chip-ext">${ext}</span>
+        <span class="attachment-chip-name" title="${name}">${name}</span>
+        <span class="attachment-chip-meta">${escapeHtml(metaLabel)}</span>
+        <button type="button" class="attachment-chip-remove" data-remove-doc="${docIdAttr}" title="Remove attachment" aria-label="Remove ${name}">&times;</button>
+      </div>`;
+  }).join("");
+}
+
+export async function handleFilesSelected(fileList) {
+  const incoming = Array.from(fileList || []);
+  if (!incoming.length) return;
+  const current = getAttachedDocs();
+  if (current.length + incoming.length > MAX_ATTACHED_FILES) {
+    showToast(`Maximum ${MAX_ATTACHED_FILES} attached documents allowed.`, "warn");
+    return;
+  }
+  const validFiles = [];
+  for (const f of incoming) {
+    const lowName = String(f.name || "").toLowerCase();
+    const okExt = ALLOWED_DOC_EXTS.some((ext) => lowName.endsWith(ext));
+    if (!okExt) {
+      showToast(`Skipped "${f.name}": only .pdf, .txt, and .md files are supported.`, "error");
+      continue;
+    }
+    if (f.size > MAX_UPLOAD_BYTES) {
+      showToast(`Skipped "${f.name}": file exceeds 50 MB size limit.`, "error");
+      continue;
+    }
+    validFiles.push(f);
+  }
+  if (!validFiles.length) return;
+
+  const placeholders = validFiles.map((f, idx) => ({
+    tempId: `tmp_${Date.now()}_${idx}`,
+    filename: f.name,
+    extension: (f.name.match(/\.[^.]+$/) || [".txt"])[0].toLowerCase(),
+    uploading: true,
+    token_count: Math.max(1, Math.round(f.size / 4)),
+    page_count: 1,
+  }));
+  AppStore.attachedDocs = [...current, ...placeholders];
+  renderAttachmentTray();
+
+  try {
+    const res = await uploadDocuments(validFiles);
+    const uploaded = Array.isArray(res?.documents) ? res.documents : [];
+    const placeholderIds = new Set(placeholders.map((p) => p.tempId));
+    const kept = getAttachedDocs().filter((d) => !placeholderIds.has(d.tempId));
+    AppStore.attachedDocs = [...kept, ...uploaded];
+    renderAttachmentTray();
+    updateContextCounter(Math.floor((AppStore.sessions?.find((s) => s.id === AppStore.activeSessionId)?.messages?.length || 0) / 2));
+    scheduleRoutePreview();
+    if (uploaded.length) {
+      const totTok = uploaded.reduce((s, d) => s + Number(d.token_count || 0), 0);
+      showToast(`Attached ${uploaded.length} file(s) (~${formatTokenCountShort(totTok)} tokens)`, "success");
+    }
+  } catch (err) {
+    const placeholderIds = new Set(placeholders.map((p) => p.tempId));
+    AppStore.attachedDocs = getAttachedDocs().filter((d) => !placeholderIds.has(d.tempId));
+    renderAttachmentTray();
+    showToast(err?.message || "Document upload failed", "error");
+  }
+}
+
 export function updateContextCounter(turns = 0) {
   const el = $("context-turn-count");
   if (!el) return;
   const count = Math.max(0, Number(turns) || 0);
   const query = ($("query-input")?.value || "").trim();
-  const tok = query ? estimateClientTokens(query) : 0;
-  const tokSuffix = tok >= 500 ? ` · ~${formatTokenCountShort(tok)} tok` : "";
+  const docTok = getAttachedDocs().reduce((acc, d) => acc + (d.uploading ? 0 : Number(d.token_count || 0)), 0);
+  const tok = (query ? estimateClientTokens(query) : 0) + docTok;
+  const tokSuffix = tok >= 500 || docTok > 0 ? ` · ~${formatTokenCountShort(tok)} tok` : "";
   el.textContent = `${count} ${count === 1 ? "turn" : "turns"}${tokSuffix}`;
 }
 
@@ -238,12 +346,13 @@ export async function triggerImmediateRoutePreview() {
 function scheduleRoutePreview() {
   clearTimeout(_previewTimer);
   const query = getComposerQuery();
-  if (!query || query.length < 4) {
+  const docs = getAttachedDocs().filter((d) => d && d.doc_id && !d.uploading);
+  if ((!query || query.length < 4) && !docs.length) {
     hideRoutePreview();
     return;
   }
   _previewTimer = setTimeout(() => {
-    runRoutePreview(query);
+    runRoutePreview(query || "Summarize attached document");
   }, 320);
 }
 
@@ -263,7 +372,10 @@ async function runRoutePreview(query) {
     const histTokens = Array.isArray(history)
       ? history.reduce((acc, m) => acc + estimateClientTokens(m?.content || ""), 0)
       : 0;
-    const estInTokens = estimateClientTokens(query) + histTokens + 320;
+    const docs = getAttachedDocs().filter((d) => d && d.doc_id && !d.uploading);
+    const docIds = docs.map((d) => d.doc_id);
+    const docTokens = docs.reduce((acc, d) => acc + Number(d.token_count || 0), 0);
+    const estInTokens = estimateClientTokens(query) + histTokens + docTokens + 320;
     const previewQuery = query.length > 16000
       ? `${query.slice(0, 6144)}\n\n[...]\n\n${query.slice(-6144)}`
       : query;
@@ -271,12 +383,13 @@ async function runRoutePreview(query) {
     const data = await fetchRoutePreview({
       query: previewQuery,
       query_length: query.length,
-      estimated_input_tokens: estInTokens,
+      estimated_input_tokens: docIds.length ? undefined : estInTokens,
       history: query.length > 16000 ? [] : history,
       strategy: getComposerStrategy(),
       conversation_id: AppStore.activeSessionId || undefined,
       deadline_ms: AppStore.deadlineMs || undefined,
       max_budget_usd: AppStore.maxBudgetUsd || undefined,
+      ...(docIds.length ? { document_ids: docIds } : {}),
     }, _previewAbort.signal);
 
     AppStore.routePreview = data;
@@ -414,12 +527,87 @@ export function setupComposer({
   const closeLimitsBtn = $("close-limits-btn");
   const previewTriggerBtn = $("route-preview-trigger-btn");
   const explainBtn = $("route-preview-explain-btn");
+  const attachBtn = $("attach-file-btn");
+  const fileInput = $("file-upload-input");
+  const tray = $("attachment-tray");
+  const dropOverlay = $("dropzone-overlay");
 
   renderComposerModePills(AppStore.strategy || "balanced");
   updateStrategyBadge(AppStore.strategy || "balanced");
   setupQuickPromptChips();
   updateKeyboardShortcutIndicator();
   updateLimitsLabel();
+
+  if (attachBtn && fileInput) {
+    attachBtn.addEventListener("click", () => {
+      if (AppStore.isStreaming) return;
+      fileInput.click();
+    });
+    fileInput.addEventListener("change", async () => {
+      if (fileInput.files?.length) {
+        await handleFilesSelected(fileInput.files);
+        fileInput.value = "";
+      }
+    });
+  }
+
+  if (tray) {
+    tray.addEventListener("click", (e) => {
+      const rem = e.target.closest("[data-remove-doc]");
+      if (!rem) return;
+      const docId = rem.getAttribute("data-remove-doc");
+      if (!docId) return;
+      const docs = getAttachedDocs();
+      const targetDoc = docs.find((d) => (d.doc_id || d.tempId) === docId);
+      AppStore.attachedDocs = docs.filter((d) => (d.doc_id || d.tempId) !== docId);
+      renderAttachmentTray();
+      updateContextCounter(Math.floor((AppStore.sessions?.find((s) => s.id === AppStore.activeSessionId)?.messages?.length || 0) / 2));
+      scheduleRoutePreview();
+      if (targetDoc?.doc_id && !targetDoc.uploading) {
+        deleteDocument(targetDoc.doc_id).catch(() => {});
+      }
+    });
+  }
+
+  if (form) {
+    let dragDepth = 0;
+    form.addEventListener("dragenter", (e) => {
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      dragDepth++;
+      form.classList.add("is-drag-over");
+      dropOverlay?.classList.remove("hidden");
+    });
+    form.addEventListener("dragover", (e) => {
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = "copy";
+    });
+    form.addEventListener("dragleave", (e) => {
+      if (!e.dataTransfer?.types?.includes("Files")) return;
+      e.preventDefault();
+      dragDepth = Math.max(0, dragDepth - 1);
+      if (dragDepth === 0) {
+        form.classList.remove("is-drag-over");
+        dropOverlay?.classList.add("hidden");
+      }
+    });
+    form.addEventListener("drop", async (e) => {
+      if (!e.dataTransfer?.files?.length) return;
+      e.preventDefault();
+      dragDepth = 0;
+      form.classList.remove("is-drag-over");
+      dropOverlay?.classList.add("hidden");
+      await handleFilesSelected(e.dataTransfer.files);
+    });
+  }
+
+  const resolvedQueryForSubmit = () => {
+    const q = getComposerQuery();
+    if (q) return q;
+    const readyDocs = getAttachedDocs().filter((d) => d && d.doc_id && !d.uploading);
+    return readyDocs.length ? "Summarize the key points from the attached document(s)." : "";
+  };
 
   if (ta) {
     ta.addEventListener("input", () => {
@@ -431,7 +619,7 @@ export function setupComposer({
       if (e.key === "Enter" && !e.shiftKey) {
         e.preventDefault();
         if (AppStore.isStreaming) return;
-        const q = getComposerQuery();
+        const q = resolvedQueryForSubmit();
         if (q) _onSubmitCb?.(q, getComposerStrategy());
       }
     });
@@ -444,7 +632,7 @@ export function setupComposer({
         _onStopCb?.();
         return;
       }
-      const q = getComposerQuery();
+      const q = resolvedQueryForSubmit();
       if (q) _onSubmitCb?.(q, getComposerStrategy());
     });
   }

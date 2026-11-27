@@ -25,7 +25,7 @@ from collections import defaultdict
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import FastAPI, HTTPException, Request, Response
+from fastapi import FastAPI, File, HTTPException, Request, Response, UploadFile
 from fastapi.responses import FileResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
@@ -43,6 +43,7 @@ from .analyzer_llm import AnalyzerDecision
 from .analyzer_llm import clear_routing_cache
 from .config import settings
 from .context import build_messages, estimate_tokens
+from .documents import DocumentValidationError, document_service
 from .eligibility import eligibility_filter
 from .features import feature_extractor
 from .linucb import linucb_router
@@ -674,15 +675,30 @@ async def route_preview(
     prompt_history = req.history if req else []
     budget_cap = req.max_budget_usd if req else max_budget_usd
     alpha_override = req.alpha if req else alpha
+    doc_ids = list(getattr(req, "document_ids", None) or []) if req else []
+
+    doc_tokens = 0
+    doc_mode = None
+    if doc_ids:
+        try:
+            docs = document_service.get_documents_by_ids(doc_ids, include_text=False)
+            doc_tokens = sum(int(d.get("token_count") or 0) for d in docs)
+            doc_mode = "rag_chunks" if doc_tokens > settings.rag_fallback_threshold_tokens else "full_text"
+        except DocumentValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.message)
 
     # 1. Feature extraction
     x_t = feature_extractor.extract(prompt_query, history=prompt_history)
 
-    # 2. Token estimation
+    # 2. Token estimation (includes attached documents)
     in_tok = (
         req.estimated_input_tokens
         if (req and req.estimated_input_tokens is not None)
-        else (estimate_tokens(prompt_query) + sum(estimate_tokens(m.content if hasattr(m, "content") else str(m)) for m in prompt_history))
+        else (
+            estimate_tokens(prompt_query)
+            + sum(estimate_tokens(m.content if hasattr(m, "content") else str(m)) for m in prompt_history)
+            + doc_tokens
+        )
     )
     out_tok = (
         req.estimated_output_tokens
@@ -690,7 +706,7 @@ async def route_preview(
         else min(512, getattr(settings, "default_max_output_tokens", 512))
     )
 
-    # 3. Hard-constraint eligibility filter
+    # 3. Hard-constraint eligibility filter (with benchmark long-context criteria)
     available = reg.available()
     candidate_models = [m for m in available if m.tier != "analyzer"] or available
     eligible_set = eligibility_filter.filter(
@@ -698,7 +714,25 @@ async def route_preview(
         estimated_input_tokens=in_tok,
         estimated_output_tokens=out_tok,
         max_budget_usd=budget_cap,
+        enforce_long_context_benchmark=True,
     )
+    if eligible_set.eligible_count == 0 and doc_ids and doc_tokens > 0:
+        # Preview hybrid RAG mode when no single model accepts full raw document size
+        rag_tok = (
+            estimate_tokens(prompt_query)
+            + sum(estimate_tokens(m.content if hasattr(m, "content") else str(m)) for m in prompt_history)
+            + min(12000, doc_tokens)
+        )
+        eligible_set = eligibility_filter.filter(
+            models=candidate_models,
+            estimated_input_tokens=rag_tok,
+            estimated_output_tokens=out_tok,
+            max_budget_usd=budget_cap,
+            enforce_long_context_benchmark=True,
+        )
+        if eligible_set.eligible_count > 0:
+            doc_mode = "rag_chunks"
+            in_tok = rag_tok
 
     if eligible_set.eligible_count == 0:
         reasons = "; ".join(
@@ -723,7 +757,7 @@ async def route_preview(
         )
 
     # 4. LinUCB Contextual Router
-    an_dec = _get_local_decision(prompt_query, history=prompt_history, available=available)
+    an_dec = _get_local_decision(prompt_query, history=prompt_history, available=available, document_tokens=doc_tokens, has_documents=bool(doc_ids))
     decision = linucb_router.route(
         x_t,
         eligible_set.eligible_models,
@@ -731,6 +765,7 @@ async def route_preview(
         strategy=strategy,
         task_type=an_dec.task_type,
         complexity=an_dec.complexity,
+        estimated_input_tokens=in_tok,
     )
     selected_model = decision.selected_model
     fallback_chain = decision.fallback_chain
@@ -742,11 +777,13 @@ async def route_preview(
             pin = tiers_store.get_or_set_conversation_pin(conv_id)
             is_specialized = an_dec.task_type in ("coding", "reasoning", "agentic", "creative", "analysis", "math")
             is_escalated = an_dec.complexity in ("medium", "hard", "frontier")
-            if an_dec.context_required and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
+            if an_dec.context_required and not doc_ids and not (is_specialized or is_escalated) and pin and pin.get("tier_id"):
                 pinned_match = None
                 for m in eligible_set.eligible_models:
                     if m.tier == pin["tier_id"]:
-                        pinned_match = m
+                        safe_win = getattr(m, "benchmark_safe_context_window", m.context_window)
+                        if in_tok + out_tok <= safe_win:
+                            pinned_match = m
                         break
                 if pinned_match:
                     selected_model = pinned_match
@@ -822,6 +859,8 @@ async def route_preview(
         "estimated_tokens": {
             "input_tokens": in_tok,
             "output_tokens": out_tok,
+            "document_tokens": doc_tokens,
+            "document_mode": doc_mode,
         },
     }
 
@@ -840,6 +879,7 @@ async def chat(req: ChatRequest, request: Request):
         max_budget_usd=getattr(req, "max_budget_usd", None),
         session_last_model_id=getattr(req, "session_last_model_id", None),
         conversation_id=getattr(req, "conversation_id", None),
+        document_ids=getattr(req, "document_ids", None),
     )
 
 
@@ -860,6 +900,7 @@ async def chat_stream(req: ChatRequest, request: Request):
             max_budget_usd=getattr(req, "max_budget_usd", None),
             session_last_model_id=getattr(req, "session_last_model_id", None),
             conversation_id=getattr(req, "conversation_id", None),
+            document_ids=getattr(req, "document_ids", None),
         ):
             yield f"data: {json.dumps(evt)}\n\n"
 
@@ -1193,10 +1234,25 @@ def _enrich_tiers_capabilities(tiers: List[Dict[str, Any]]) -> List[Dict[str, An
 
 @app.get("/api/tiers")
 async def list_tiers(request: Request):
-    """Returns currently configured and enabled dynamic tiers along with max_tiers limit."""
+    """Returns currently configured and enabled dynamic tiers along with context criteria metadata."""
     _check_rate_limit(request)
     tiers = tiers_store.list_tiers(include_disabled=False)
     enriched_tiers = _enrich_tiers_capabilities(tiers)
+    _, reg = _get_request_context(request)
+    models_by_id = {m.model_id: m for m in reg.all()}
+    for t in enriched_tiers:
+        spec = models_by_id.get(f"{t.get('provider')}-{t.get('tier_id')}")
+        criteria = capability_profiler.evaluate_model_context_criteria({
+            "model_id": spec.model_id if spec else t.get("tier_id"),
+            "provider": t.get("provider"),
+            "endpoint_model": t.get("endpoint_model"),
+            "context_window": spec.context_window if spec else 131072,
+            "quality": spec.quality if spec else 0.85,
+        })
+        t["benchmark_safe_context_window"] = criteria["benchmark_safe_context_window"]
+        t["advertised_context_window"] = criteria["advertised_context_window"]
+        t["long_context_retention"] = criteria["long_context_retention"]
+        t["context_criteria_warning"] = criteria["warning"]
     return {
         "tiers": enriched_tiers,
         "max_tiers": settings.max_tiers,
@@ -1205,7 +1261,7 @@ async def list_tiers(request: Request):
 
 @app.post("/api/tiers/auto-optimize")
 async def auto_optimize_tiers(req: AutoOptimizeRequest, request: Request):
-    """Suggests an optimal progressive tier hierarchy and optionally applies it."""
+    """Suggests an optimal progressive hierarchy of distinct models and optionally applies it."""
     _check_rate_limit(request)
     current_tiers = tiers_store.list_tiers(include_disabled=False)
     num_tiers = req.num_tiers or len(current_tiers) or 6
@@ -1217,6 +1273,26 @@ async def auto_optimize_tiers(req: AutoOptimizeRequest, request: Request):
         candidate_models.extend(cat_models[:30])
     except Exception:
         pass
+
+    # Ensure sufficient unique high-diversity candidates when catalog cache is sparse
+    if len(candidate_models) < num_tiers:
+        from .registry import KNOWN_MODELS
+        for k, vals in KNOWN_MODELS.items():
+            prov, ep = k.split(":", 1)
+            if prov == "mock" or "analyzer" in ep:
+                continue
+            candidate_models.append({
+                "model_id": k,
+                "provider": prov,
+                "endpoint_model": ep,
+                "quality": vals[0],
+                "reasoning": vals[1],
+                "coding": vals[2],
+                "input_price_per_mtok": vals[3],
+                "output_price_per_mtok": vals[4],
+                "expected_latency_ms": vals[5],
+                "context_window": vals[6],
+            })
 
     suggestion_res = capability_profiler.suggest_tiers(candidate_models, num_tiers=num_tiers)
     suggested_tiers = suggestion_res.get("tiers", [])
@@ -1256,6 +1332,7 @@ async def auto_optimize_tiers(req: AutoOptimizeRequest, request: Request):
                     provider=s["provider"],
                     endpoint_model=s["endpoint_model"],
                     specialty_focus=s.get("specialty_focus", "auto"),
+                    allow_swap=True,
                 )
             else:
                 tiers_store.add_tier(
@@ -1279,7 +1356,7 @@ async def auto_optimize_tiers(req: AutoOptimizeRequest, request: Request):
 
 @app.post("/api/tiers", status_code=201)
 async def create_tier(req: TierCreateRequest, request: Request):
-    """Adds a new sequential tier, clears routing/completion caches."""
+    """Adds a new sequential tier, enforcing multi-model uniqueness and max_tiers."""
     _check_rate_limit(request)
     try:
         tier = tiers_store.add_tier(
@@ -1294,6 +1371,8 @@ async def create_tier(req: TierCreateRequest, request: Request):
         clear_routing_cache()
         clear_completion_cache()
         return tier
+    except tiers_store.DuplicateTierModelError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
     except sqlite3.IntegrityError as e:
@@ -1302,7 +1381,7 @@ async def create_tier(req: TierCreateRequest, request: Request):
 
 @app.put("/api/tiers/{tier_id}")
 async def update_tier(tier_id: str, req: TierAssignRequest, request: Request):
-    """Updates model assignment on an existing tier, bumping arm_epoch if identity changed."""
+    """Updates model assignment on an existing tier, rejecting duplicates unless allow_swap=True."""
     _check_rate_limit(request)
     try:
         updated = tiers_store.assign_model(
@@ -1311,12 +1390,15 @@ async def update_tier(tier_id: str, req: TierAssignRequest, request: Request):
             endpoint_model=req.endpoint_model,
             fallback_model=req.fallback_model,
             specialty_focus=req.specialty_focus,
+            allow_swap=req.allow_swap,
         )
         clear_routing_cache()
         clear_completion_cache()
         return updated
     except KeyError as e:
         raise HTTPException(status_code=404, detail=str(e))
+    except tiers_store.DuplicateTierModelError as e:
+        raise HTTPException(status_code=409, detail=str(e))
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 
@@ -1507,6 +1589,61 @@ async def get_openrouter_generation_endpoint(generation_id: str, request: Reques
     except Exception as e:
         logger.error(f"Failed to fetch OpenRouter generation: {e}")
         raise HTTPException(status_code=500, detail=str(e))
+
+
+# Document Upload & Management Endpoints (.pdf, .txt, .md)
+@app.post("/api/documents", status_code=201)
+async def upload_documents(request: Request, files: List[UploadFile] = File(...)):
+    """Uploads up to 10 `.pdf`, `.txt`, or `.md` files (max 50 MB each), extracts text, and persists chunks."""
+    _check_rate_limit(request)
+    if not files:
+        raise HTTPException(status_code=400, detail="At least one file is required.")
+    if len(files) > settings.max_upload_files_per_request:
+        raise HTTPException(
+            status_code=413,
+            detail=f"Too many files ({len(files)}). Maximum {settings.max_upload_files_per_request} files per request.",
+        )
+
+    docs: List[Dict[str, Any]] = []
+    for upload in files:
+        try:
+            meta = await document_service.process_and_store_upload(upload)
+            docs.append(meta)
+        except DocumentValidationError as e:
+            raise HTTPException(status_code=e.status_code, detail=e.message)
+        finally:
+            try:
+                await upload.close()
+            except Exception:
+                pass
+    return {"documents": docs}
+
+
+@app.get("/api/documents")
+async def list_documents_endpoint(request: Request, limit: int = 50):
+    """Lists active non-expired uploaded document metadata."""
+    _check_rate_limit(request)
+    return {"documents": document_service.list_documents(limit=limit)}
+
+
+@app.get("/api/documents/{doc_id}")
+async def get_document_endpoint(doc_id: str, request: Request):
+    """Retrieves metadata and preview for an uploaded document."""
+    _check_rate_limit(request)
+    doc = document_service.get_document(doc_id, include_text=False)
+    if not doc:
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found or expired.")
+    return doc
+
+
+@app.delete("/api/documents/{doc_id}")
+async def delete_document_endpoint(doc_id: str, request: Request):
+    """Deletes an uploaded document from persistence."""
+    _check_rate_limit(request)
+    deleted = document_service.delete_document(doc_id)
+    if not deleted:
+        raise HTTPException(status_code=404, detail=f"Document '{doc_id}' not found.")
+    return {"deleted": True, "doc_id": doc_id}
 
 
 # External Multi-Source Benchmark Sync Endpoints

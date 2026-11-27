@@ -20,6 +20,8 @@ import {
   updatePipelineToAnalyzing,
 } from "./topology.js";
 import {
+  clearAttachedDocs,
+  getAttachedDocs,
   getComposerQuery,
   getComposerStrategy,
   hideRoutePreview,
@@ -168,6 +170,7 @@ export async function checkEngineHealth() {
 function syncSessionUi() {
   const active = sessionManager.getActive();
   AppStore.activeSessionId = active?.id || null;
+  clearAttachedDocs(false);
   updateActiveSessionHeader(active);
   renderSessionList();
   renderActiveSessionMessages(active);
@@ -202,6 +205,20 @@ export async function handleChatSubmission(queryArg = null, strategyArg = null, 
   const priorMessages = isRetry ? active.messages.slice(0, retryTarget.msgIndex) : (active.messages || []);
   const prevAssistantMsg = [...priorMessages].reverse().find((m) => m.role === "assistant");
   const prevMeta = prevAssistantMsg ? getTurnMeta(prevAssistantMsg) : null;
+  const retryUserMsg = isRetry ? active.messages?.[Math.max(0, retryTarget.msgIndex - 1)] : null;
+  const activeAttachments = isRetry
+    ? (retryUserMsg?.meta?.attachments || [])
+    : getAttachedDocs()
+        .filter((d) => d && d.doc_id && !d.uploading)
+        .map((d) => ({
+          doc_id: d.doc_id,
+          filename: d.filename,
+          extension: d.extension,
+          page_count: d.page_count,
+          token_count: d.token_count,
+          byte_size: d.byte_size,
+        }));
+  const attachedDocIds = activeAttachments.map((d) => d.doc_id).filter(Boolean);
 
   const history = isRetry
     ? active.messages
@@ -215,11 +232,12 @@ export async function handleChatSubmission(queryArg = null, strategyArg = null, 
     replaceEl = document.querySelector(`#chat-messages .assistant-turn-wrap[data-msg-index="${retryTarget.msgIndex}"]`);
   } else {
     const userIdx = active.messages.length;
-    sessionManager.addMessage("user", query);
-    appendUserMessageToUI(query, userIdx);
+    sessionManager.addMessage("user", query, activeAttachments.length ? { attachments: activeAttachments } : {});
+    appendUserMessageToUI(query, userIdx, activeAttachments);
     renderSessionList();
     updateActiveSessionHeader(sessionManager.getActive());
     resetComposerInput();
+    clearAttachedDocs(false);
   }
   hideRoutePreview();
 
@@ -237,6 +255,7 @@ export async function handleChatSubmission(queryArg = null, strategyArg = null, 
     deadline_ms: AppStore.deadlineMs || undefined,
     max_budget_usd: AppStore.maxBudgetUsd || undefined,
     session_last_model_id: lastModelId || undefined,
+    ...(attachedDocIds.length ? { document_ids: attachedDocIds } : {}),
   };
 
   let finalizedData = null;

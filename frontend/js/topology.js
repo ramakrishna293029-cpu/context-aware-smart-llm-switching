@@ -11,10 +11,10 @@ import { AppStore, emitAppEvent, subscribeStore } from "./store.js";
 const DEFAULT_TIER_SUMMARY = {
   tier_1: { model: "gemini-3.5-flash-lite", priceIn: 0.075, latency: 300, role: "Fast Routine" },
   tier_2: { model: "openai/gpt-oss-20b", priceIn: 0.075, latency: 200, role: "Fast General" },
-  tier_3: { model: "gemini-3.6-flash", priceIn: 0.15, latency: 450, role: "Balanced" },
+  tier_3: { model: "gemini-3.6-flash", priceIn: 0.3, latency: 450, role: "Balanced" },
   tier_4: { model: "qwen/qwen3.8-27b", priceIn: 0.8, latency: 320, role: "Code & Tech" },
   tier_5: { model: "openai/gpt-oss-120b", priceIn: 0.15, latency: 480, role: "Deep Reasoning" },
-  tier_6: { model: "gemini-3.8-flash", priceIn: 0.3, latency: 600, role: "Frontier" },
+  tier_6: { model: "gemini-3.8-flash", priceIn: 0.75, latency: 600, role: "Frontier" },
 };
 
 const STRATEGY_DISPLAY = {
