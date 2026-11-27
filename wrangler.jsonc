@@ -1,0 +1,25 @@
+{
+  "$schema": "https://raw.githubusercontent.com/cloudflare/workers-sdk/main/packages/wrangler/config-schema.json",
+  "name": "smart-llm-switcher",
+  "main": "cloudflare/worker.js",
+  "compatibility_date": "2026-11-27",
+  "workers_dev": true,
+  "build": {
+    "command": "python cloudflare/prepare_assets.py"
+  },
+  "assets": {
+    "directory": "./cloudflare/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": [
+      "/api/*",
+      "/health",
+      "/docs",
+      "/redoc",
+      "/openapi.json"
+    ]
+  },
+  "vars": {
+    "BACKEND_ORIGIN": ""
+  }
+}

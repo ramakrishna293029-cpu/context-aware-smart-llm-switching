@@ -46,3 +46,8 @@ bin/
 *.fls
 *.fdb_latexmk
 *.synctex.gz
+
+# Cloudflare / Node Build Output
+cloudflare/dist/
+.wrangler/
+node_modules/
