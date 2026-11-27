@@ -246,9 +246,11 @@ python -m pytest \
 
 The app is deployed on Render Free tier at **[https://smart-llm-switcher.onrender.com](https://smart-llm-switcher.onrender.com)**.
 
-To deploy your own fork, click the Blueprint link and add your API keys when prompted:
+To deploy your own fork, open the Blueprint link below, connect your GitHub repo, and add your API keys when prompted:
 
-[![Deploy to Render](https://render.com/images/deploy-to-render-button.svg)](https://dashboard.render.com/blueprint/new?repo=https://github.com/ramakrishna293029-cpu/context-aware-smart-llm-switching)
+```
+https://dashboard.render.com/blueprint/new?repo=https://github.com/ramakrishna293029-cpu/context-aware-smart-llm-switching
+```
 
 Configuration is in [render.yaml](render.yaml):
 - Runtime: Docker (`Dockerfile`), Free plan, 512 MB RAM
